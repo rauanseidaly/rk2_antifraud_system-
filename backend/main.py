@@ -1,5 +1,6 @@
 """
-FastAPI Anti-Fraud CRM Backend
+FastAPI AntiFraud CRM Backend
+Dataset: Kaggle Fraud Detection Transactions Dataset
 """
 import os
 import sys
@@ -8,44 +9,49 @@ import tempfile
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Dict, Any
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Query
+from fastapi import FastAPI, UploadFile, File, HTTPException, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
-# ── Пути ─────────────────────────────────────────────────────────
-# Структура: antifraud/backend/main.py → antifraud/frontend/
 BASE_DIR     = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
 INDEX_HTML   = os.path.join(FRONTEND_DIR, "index.html")
 
-sys.path.insert(0, os.path.join(BASE_DIR, "backend"))
 sys.path.insert(0, BASE_DIR)
+sys.path.insert(0, os.path.join(BASE_DIR, "backend"))
 
 from db.database import get_connection, init_db
 from etl.pipeline import ETLPipeline
+from ml.model import get_ml_pipeline
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-logger.info(f"BASE_DIR     : {BASE_DIR}")
-logger.info(f"FRONTEND_DIR : {FRONTEND_DIR}  exists={os.path.exists(FRONTEND_DIR)}")
-logger.info(f"INDEX_HTML   : {INDEX_HTML}  exists={os.path.exists(INDEX_HTML)}")
+ALLOWED_SORT = {
+    "transaction_id", "user_id", "transaction_amount", "transaction_type",
+    "timestamp", "account_balance", "device_type", "location",
+    "merchant_category", "card_type", "risk_score", "fraud_label",
+    "authentication_method", "ip_address_flag", "previous_fraudulent_activity",
+}
 
-# ── Lifespan ──────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    logger.info("AntiFraud CRM запущен")
+    get_ml_pipeline()   # load model if exists
+    logger.info("✅ AntiFraud CRM started")
     yield
 
 app = FastAPI(
     title="AntiFraud CRM API",
-    description="Система обнаружения мошеннических транзакций",
-    version="1.0.0",
+    description="Fraud Detection System — Kaggle Dataset",
+    version="2.0.0",
     lifespan=lifespan,
+    docs_url="/docs",
+    redoc_url="/redoc",
 )
 
 app.add_middleware(
@@ -56,24 +62,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ── Static files ──────────────────────────────────────────────────
 if os.path.exists(FRONTEND_DIR):
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
-    logger.info("Static files смонтированы")
-else:
-    logger.error(f"ПАПКА FRONTEND НЕ НАЙДЕНА: {FRONTEND_DIR}")
 
-@app.get("/")
+@app.get("/", include_in_schema=False)
 async def root():
     if os.path.exists(INDEX_HTML):
         return FileResponse(INDEX_HTML)
-    return {"error": "index.html не найден", "ищу по пути": INDEX_HTML, "base_dir": BASE_DIR}
+    return {"message": "AntiFraud API v2.0", "docs": "/docs"}
 
-# ── ETL Upload ────────────────────────────────────────────────────
-@app.post("/api/upload")
+
+# ── ETL ───────────────────────────────────────────────────────
+@app.post("/api/upload", summary="Upload & ETL CSV file")
 async def upload_transactions(file: UploadFile = File(...)):
     if not file.filename.endswith(".csv"):
-        raise HTTPException(400, "Только CSV файлы поддерживаются")
+        raise HTTPException(400, "Only CSV files are supported")
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=".csv", mode="wb") as tmp:
         content = await file.read()
@@ -87,62 +90,53 @@ async def upload_transactions(file: UploadFile = File(...)):
         conn.close()
         return result
     except Exception as e:
-        raise HTTPException(500, f"Ошибка ETL: {str(e)}")
+        raise HTTPException(500, f"ETL error: {str(e)}")
     finally:
         os.unlink(tmp_path)
 
-# ── Transactions ──────────────────────────────────────────────────
-@app.get("/api/transactions")
+
+# ── Transactions ──────────────────────────────────────────────
+@app.get("/api/transactions", summary="List transactions with filters & pagination")
 async def get_transactions(
     page: int = Query(1, ge=1),
-    per_page: int = Query(20, ge=1, le=100),
+    per_page: int = Query(20, ge=1, le=200),
     transaction_id: Optional[str] = None,
-    client_id: Optional[str] = None,
-    bank: Optional[str] = None,
-    status: Optional[str] = None,
+    user_id: Optional[str] = None,
+    location: Optional[str] = None,
+    transaction_type: Optional[str] = None,
+    merchant_category: Optional[str] = None,
+    device_type: Optional[str] = None,
+    card_type: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     fraud_only: bool = False,
-    sort_by: Optional[str] = "transaction_date",
+    min_amount: Optional[float] = None,
+    max_amount: Optional[float] = None,
+    sort_by: Optional[str] = "timestamp",
     sort_dir: Optional[str] = "desc",
 ):
-    ALLOWED_SORT = {
-        "transaction_id", "client_id", "bank", "amount_kzt", "category",
-        "city", "device_type", "transaction_date", "status", "is_fraud", "fraud_reason"
-    }
     if sort_by not in ALLOWED_SORT:
-        sort_by = "transaction_date"
+        sort_by = "timestamp"
     sort_dir_sql = "ASC" if sort_dir and sort_dir.lower() == "asc" else "DESC"
 
     conn = get_connection()
     cursor = conn.cursor()
+    where_clauses, params = [], []
 
-    where_clauses = []
-    params = []
+    if fraud_only:         where_clauses.append("fraud_label = 1")
+    if transaction_id:     where_clauses.append("transaction_id LIKE ?"); params.append(f"%{transaction_id}%")
+    if user_id:            where_clauses.append("user_id LIKE ?"); params.append(f"%{user_id}%")
+    if location:           where_clauses.append("location = ?"); params.append(location)
+    if transaction_type:   where_clauses.append("transaction_type = ?"); params.append(transaction_type)
+    if merchant_category:  where_clauses.append("merchant_category = ?"); params.append(merchant_category)
+    if device_type:        where_clauses.append("device_type = ?"); params.append(device_type)
+    if card_type:          where_clauses.append("card_type = ?"); params.append(card_type)
+    if date_from:          where_clauses.append("timestamp >= ?"); params.append(date_from)
+    if date_to:            where_clauses.append("timestamp <= ?"); params.append(date_to + " 23:59:59")
+    if min_amount:         where_clauses.append("transaction_amount >= ?"); params.append(min_amount)
+    if max_amount:         where_clauses.append("transaction_amount <= ?"); params.append(max_amount)
 
-    if fraud_only:
-        where_clauses.append("is_fraud = 1")
-    if transaction_id:
-        where_clauses.append("transaction_id LIKE ?")
-        params.append(f"%{transaction_id}%")
-    if client_id:
-        where_clauses.append("client_id LIKE ?")
-        params.append(f"%{client_id}%")
-    if bank:
-        where_clauses.append("bank = ?")
-        params.append(bank)
-    if status:
-        where_clauses.append("status = ?")
-        params.append(status)
-    if date_from:
-        where_clauses.append("transaction_date >= ?")
-        params.append(date_from)
-    if date_to:
-        where_clauses.append("transaction_date <= ?")
-        params.append(date_to + " 23:59:59")
-
-    where_sql = "WHERE " + " AND ".join(where_clauses) if where_clauses else ""
-
+    where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
     total = cursor.execute(f"SELECT COUNT(*) FROM transactions {where_sql}", params).fetchone()[0]
     offset = (page - 1) * per_page
     rows = cursor.execute(
@@ -156,206 +150,366 @@ async def get_transactions(
         "page": page,
         "per_page": per_page,
         "pages": math.ceil(total / per_page) if total else 1,
-        "data": [dict(row) for row in rows]
+        "data": [dict(r) for r in rows],
     }
 
-@app.get("/api/transactions/{transaction_id}")
+
+@app.get("/api/transactions/{transaction_id}", summary="Get single transaction")
 async def get_transaction(transaction_id: str):
     conn = get_connection()
-    row = conn.execute("SELECT * FROM transactions WHERE transaction_id = ?", (transaction_id,)).fetchone()
+    row = conn.execute(
+        "SELECT * FROM transactions WHERE transaction_id = ?", (transaction_id,)
+    ).fetchone()
     conn.close()
     if not row:
-        raise HTTPException(404, "Транзакция не найдена")
+        raise HTTPException(404, "Transaction not found")
     return dict(row)
 
-# ── Dashboard ─────────────────────────────────────────────────────
-@app.get("/api/dashboard/stats")
+
+# ── Dashboard ─────────────────────────────────────────────────
+@app.get("/api/dashboard/stats", summary="Main KPI stats")
 async def get_dashboard_stats():
     conn = get_connection()
     c = conn.cursor()
     total        = c.execute("SELECT COUNT(*) FROM transactions").fetchone()[0]
-    fraud        = c.execute("SELECT COUNT(*) FROM transactions WHERE is_fraud=1").fetchone()[0]
-    total_amount = c.execute("SELECT COALESCE(SUM(amount_kzt),0) FROM transactions").fetchone()[0]
-    fraud_amount = c.execute("SELECT COALESCE(SUM(amount_kzt),0) FROM transactions WHERE is_fraud=1").fetchone()[0]
-    clients      = c.execute("SELECT COUNT(DISTINCT client_id) FROM transactions").fetchone()[0]
-    recent       = c.execute("SELECT COUNT(*) FROM transactions WHERE transaction_date >= datetime('now', '-30 days')").fetchone()[0]
+    fraud        = c.execute("SELECT COUNT(*) FROM transactions WHERE fraud_label=1").fetchone()[0]
+    total_amount = c.execute("SELECT COALESCE(SUM(transaction_amount),0) FROM transactions").fetchone()[0]
+    fraud_amount = c.execute("SELECT COALESCE(SUM(transaction_amount),0) FROM transactions WHERE fraud_label=1").fetchone()[0]
+    users        = c.execute("SELECT COUNT(DISTINCT user_id) FROM transactions").fetchone()[0]
+    avg_risk     = c.execute("SELECT ROUND(AVG(risk_score),4) FROM transactions").fetchone()[0]
+    avg_risk_fraud = c.execute("SELECT ROUND(AVG(risk_score),4) FROM transactions WHERE fraud_label=1").fetchone()[0]
     conn.close()
     return {
-        "total_transactions": total,
-        "fraud_transactions": fraud,
-        "legitimate_transactions": total - fraud,
-        "fraud_rate": round(fraud / total * 100, 2) if total else 0,
-        "total_amount_kzt": total_amount,
-        "fraud_amount_kzt": fraud_amount,
-        "unique_clients": clients,
-        "recent_30d": recent
+        "total_transactions":       total,
+        "fraud_transactions":       fraud,
+        "legitimate_transactions":  total - fraud,
+        "fraud_rate":               round(fraud / total * 100, 2) if total else 0,
+        "total_amount":             round(total_amount, 2),
+        "fraud_amount":             round(fraud_amount, 2),
+        "unique_users":             users,
+        "avg_risk_score":           avg_risk or 0,
+        "avg_risk_score_fraud":     avg_risk_fraud or 0,
     }
+
 
 @app.get("/api/dashboard/by_date")
 async def get_by_date(days: int = Query(90, ge=7, le=365)):
     conn = get_connection()
     rows = conn.execute(f"""
-        SELECT DATE(transaction_date) as date,
+        SELECT DATE(timestamp) as date,
                COUNT(*) as total,
-               SUM(CASE WHEN is_fraud=1 THEN 1 ELSE 0 END) as fraud,
-               ROUND(SUM(amount_kzt),2) as amount
+               SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud,
+               ROUND(SUM(transaction_amount),2) as amount
         FROM transactions
-        WHERE transaction_date >= datetime('now', '-{days} days')
-        GROUP BY DATE(transaction_date) ORDER BY date
+        WHERE timestamp >= datetime('now', '-{days} days')
+        GROUP BY DATE(timestamp) ORDER BY date
     """).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
-@app.get("/api/dashboard/by_bank")
-async def get_by_bank():
+
+@app.get("/api/dashboard/by_location")
+async def get_by_location():
     conn = get_connection()
     rows = conn.execute("""
-        SELECT bank, COUNT(*) as total,
-               SUM(CASE WHEN is_fraud=1 THEN 1 ELSE 0 END) as fraud,
-               ROUND(AVG(amount_kzt),2) as avg_amount,
-               ROUND(SUM(amount_kzt),2) as total_amount
-        FROM transactions GROUP BY bank ORDER BY total DESC
+        SELECT location, COUNT(*) as total,
+               SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud,
+               ROUND(AVG(transaction_amount),2) as avg_amount,
+               ROUND(AVG(risk_score),4) as avg_risk
+        FROM transactions WHERE location IS NOT NULL
+        GROUP BY location ORDER BY total DESC LIMIT 20
     """).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
-@app.get("/api/dashboard/by_category")
-async def get_by_category():
+
+@app.get("/api/dashboard/by_transaction_type")
+async def get_by_transaction_type():
     conn = get_connection()
     rows = conn.execute("""
-        SELECT category, COUNT(*) as total,
-               SUM(CASE WHEN is_fraud=1 THEN 1 ELSE 0 END) as fraud,
-               ROUND(SUM(amount_kzt),2) as total_amount
-        FROM transactions GROUP BY category ORDER BY total DESC
+        SELECT transaction_type, COUNT(*) as total,
+               SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud,
+               ROUND(SUM(transaction_amount),2) as total_amount,
+               ROUND(AVG(transaction_amount),2) as avg_amount
+        FROM transactions GROUP BY transaction_type ORDER BY total DESC
     """).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
-@app.get("/api/dashboard/by_city")
-async def get_by_city():
+
+@app.get("/api/dashboard/by_merchant_category")
+async def get_by_merchant_category():
     conn = get_connection()
     rows = conn.execute("""
-        SELECT city, COUNT(*) as total,
-               SUM(CASE WHEN is_fraud=1 THEN 1 ELSE 0 END) as fraud
-        FROM transactions
-        WHERE city IS NOT NULL AND city != '' AND city != 'None'
-        GROUP BY city ORDER BY total DESC LIMIT 15
+        SELECT merchant_category, COUNT(*) as total,
+               SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud,
+               ROUND(SUM(transaction_amount),2) as total_amount
+        FROM transactions GROUP BY merchant_category ORDER BY total DESC
     """).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
-@app.get("/api/dashboard/by_hour")
-async def get_by_hour():
-    conn = get_connection()
-    rows = conn.execute("""
-        SELECT CAST(strftime('%H', transaction_date) AS INTEGER) as hour,
-               COUNT(*) as total,
-               SUM(CASE WHEN is_fraud=1 THEN 1 ELSE 0 END) as fraud
-        FROM transactions GROUP BY hour ORDER BY hour
-    """).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
-
-@app.get("/api/dashboard/fraud_reasons")
-async def get_fraud_reasons():
-    conn = get_connection()
-    rows = conn.execute("""
-        SELECT COALESCE(NULLIF(fraud_reason,''), 'unknown') as reason,
-               COUNT(*) as count
-        FROM transactions WHERE is_fraud=1
-        GROUP BY reason ORDER BY count DESC
-    """).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
 
 @app.get("/api/dashboard/by_device")
 async def get_by_device():
     conn = get_connection()
     rows = conn.execute("""
         SELECT device_type, COUNT(*) as total,
-               SUM(CASE WHEN is_fraud=1 THEN 1 ELSE 0 END) as fraud
-        FROM transactions
-        WHERE device_type IS NOT NULL AND device_type != 'None'
+               SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud,
+               ROUND(AVG(risk_score),4) as avg_risk
+        FROM transactions WHERE device_type IS NOT NULL
         GROUP BY device_type ORDER BY total DESC
     """).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
-# ── EDA ───────────────────────────────────────────────────────────
+
+@app.get("/api/dashboard/by_card_type")
+async def get_by_card_type():
+    conn = get_connection()
+    rows = conn.execute("""
+        SELECT card_type, COUNT(*) as total,
+               SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud,
+               ROUND(AVG(transaction_amount),2) as avg_amount
+        FROM transactions WHERE card_type IS NOT NULL
+        GROUP BY card_type ORDER BY total DESC
+    """).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/dashboard/by_auth_method")
+async def get_by_auth_method():
+    conn = get_connection()
+    rows = conn.execute("""
+        SELECT authentication_method, COUNT(*) as total,
+               SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud
+        FROM transactions WHERE authentication_method IS NOT NULL
+        GROUP BY authentication_method ORDER BY total DESC
+    """).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/dashboard/by_hour")
+async def get_by_hour():
+    conn = get_connection()
+    rows = conn.execute("""
+        SELECT CAST(strftime('%H', timestamp) AS INTEGER) as hour,
+               COUNT(*) as total,
+               SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud
+        FROM transactions GROUP BY hour ORDER BY hour
+    """).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/dashboard/risk_distribution")
+async def get_risk_distribution():
+    conn = get_connection()
+    buckets = [
+        (0.0, 0.2, "0.0–0.2"), (0.2, 0.4, "0.2–0.4"),
+        (0.4, 0.6, "0.4–0.6"), (0.6, 0.8, "0.6–0.8"),
+        (0.8, 1.01, "0.8–1.0"),
+    ]
+    result = []
+    for lo, hi, label in buckets:
+        row = conn.execute("""
+            SELECT COUNT(*) as count,
+                   SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud
+            FROM transactions WHERE risk_score >= ? AND risk_score < ?
+        """, (lo, hi)).fetchone()
+        result.append({"bucket": label, "count": row["count"], "fraud": row["fraud"]})
+    conn.close()
+    return result
+
+
+# ── EDA ───────────────────────────────────────────────────────
 @app.get("/api/eda/summary")
 async def get_eda_summary():
     conn = get_connection()
     c = conn.cursor()
-    amount_stats = c.execute("""
-        SELECT ROUND(MIN(amount_kzt),2) as min, ROUND(MAX(amount_kzt),2) as max,
-               ROUND(AVG(amount_kzt),2) as mean, COUNT(*) as count
+
+    amt = c.execute("""
+        SELECT ROUND(MIN(transaction_amount),2) as min,
+               ROUND(MAX(transaction_amount),2) as max,
+               ROUND(AVG(transaction_amount),2) as mean,
+               COUNT(*) as count
         FROM transactions
     """).fetchone()
-    amounts = [r[0] for r in c.execute("SELECT amount_kzt FROM transactions ORDER BY amount_kzt").fetchall()]
+
+    amounts = [r[0] for r in c.execute(
+        "SELECT transaction_amount FROM transactions ORDER BY transaction_amount"
+    ).fetchall()]
 
     def pct(data, p):
         if not data: return 0
         return round(data[min(int(len(data) * p / 100), len(data)-1)], 2)
 
-    bank_fraud = c.execute("""
-        SELECT bank,
-               ROUND(AVG(CAST(is_fraud AS FLOAT)) * 100, 2) as fraud_rate,
-               ROUND(AVG(amount_kzt),2) as avg_amount,
+    loc_fraud = c.execute("""
+        SELECT location,
+               ROUND(AVG(CAST(fraud_label AS FLOAT)) * 100, 2) as fraud_rate,
+               ROUND(AVG(transaction_amount),2) as avg_amount,
                COUNT(*) as total
-        FROM transactions GROUP BY bank ORDER BY fraud_rate DESC
+        FROM transactions GROUP BY location ORDER BY fraud_rate DESC
     """).fetchall()
 
-    top_clients = c.execute("""
-        SELECT client_id, COUNT(*) as tx_count,
-               SUM(CASE WHEN is_fraud=1 THEN 1 ELSE 0 END) as fraud_count,
-               ROUND(SUM(amount_kzt),2) as total_amount
-        FROM transactions GROUP BY client_id ORDER BY tx_count DESC LIMIT 10
+    top_users = c.execute("""
+        SELECT user_id, COUNT(*) as tx_count,
+               SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud_count,
+               ROUND(SUM(transaction_amount),2) as total_amount,
+               ROUND(AVG(risk_score),4) as avg_risk
+        FROM transactions GROUP BY user_id ORDER BY tx_count DESC LIMIT 10
     """).fetchall()
+
+    auth_stats = c.execute("""
+        SELECT authentication_method,
+               ROUND(AVG(CAST(fraud_label AS FLOAT))*100,2) as fraud_rate,
+               COUNT(*) as total
+        FROM transactions GROUP BY authentication_method ORDER BY fraud_rate DESC
+    """).fetchall()
+
     conn.close()
-
     return {
         "amount_stats": {
-            "min": amount_stats["min"], "max": amount_stats["max"],
-            "mean": amount_stats["mean"], "count": amount_stats["count"],
+            "min": amt["min"], "max": amt["max"],
+            "mean": amt["mean"], "count": amt["count"],
             "p25": pct(amounts, 25), "p50": pct(amounts, 50),
             "p75": pct(amounts, 75), "p95": pct(amounts, 95), "p99": pct(amounts, 99),
         },
-        "bank_fraud_rates": [dict(r) for r in bank_fraud],
-        "top_clients": [dict(r) for r in top_clients],
+        "location_fraud_rates": [dict(r) for r in loc_fraud],
+        "top_users":            [dict(r) for r in top_users],
+        "auth_fraud_rates":     [dict(r) for r in auth_stats],
     }
+
 
 @app.get("/api/eda/amount_distribution")
 async def get_amount_distribution():
     conn = get_connection()
     buckets = [
-        (0, 5000, "0–5к"), (5000, 20000, "5к–20к"), (20000, 50000, "20к–50к"),
-        (50000, 100000, "50к–100к"), (100000, 500000, "100к–500к"),
-        (500000, 1000000, "500к–1М"), (1000000, 999999999, ">1М"),
+        (0, 50, "0–50"), (50, 100, "50–100"), (100, 200, "100–200"),
+        (200, 400, "200–400"), (400, 700, "400–700"), (700, 1200, "700–1200"), (1200, 99999, ">1200"),
     ]
     result = []
-    for low, high, label in buckets:
+    for lo, hi, label in buckets:
         row = conn.execute("""
-            SELECT COUNT(*) as count, SUM(CASE WHEN is_fraud=1 THEN 1 ELSE 0 END) as fraud
-            FROM transactions WHERE amount_kzt >= ? AND amount_kzt < ?
-        """, (low, high)).fetchone()
+            SELECT COUNT(*) as count, SUM(CASE WHEN fraud_label=1 THEN 1 ELSE 0 END) as fraud
+            FROM transactions WHERE transaction_amount >= ? AND transaction_amount < ?
+        """, (lo, hi)).fetchone()
         result.append({"bucket": label, "count": row["count"], "fraud": row["fraud"]})
     conn.close()
     return result
 
-# ── Misc ──────────────────────────────────────────────────────────
-@app.get("/api/banks")
-async def get_banks():
-    conn = get_connection()
-    rows = conn.execute("SELECT DISTINCT bank FROM transactions ORDER BY bank").fetchall()
-    conn.close()
-    return [r["bank"] for r in rows]
 
-@app.get("/api/etl/logs")
+# ── Misc ─────────────────────────────────────────────────────
+@app.get("/api/filter-options", summary="Get all distinct values for filters")
+async def get_filter_options():
+    conn = get_connection()
+    c = conn.cursor()
+    def distinct(col):
+        rows = c.execute(
+            f"SELECT DISTINCT {col} FROM transactions WHERE {col} IS NOT NULL ORDER BY {col}"
+        ).fetchall()
+        return [r[0] for r in rows if r[0] and r[0] != "None"]
+    result = {
+        "locations":            distinct("location"),
+        "transaction_types":    distinct("transaction_type"),
+        "merchant_categories":  distinct("merchant_category"),
+        "device_types":         distinct("device_type"),
+        "card_types":           distinct("card_type"),
+        "authentication_methods": distinct("authentication_method"),
+    }
+    conn.close()
+    return result
+
+
+@app.get("/api/etl/logs", summary="ETL run history")
 async def get_etl_logs():
     conn = get_connection()
     rows = conn.execute("SELECT * FROM etl_logs ORDER BY started_at DESC LIMIT 20").fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+# ── ML ────────────────────────────────────────────────────────
+class PredictRequest(BaseModel):
+    transaction_amount:           float
+    transaction_type:             str = "Online"
+    account_balance:              float = 50000.0
+    device_type:                  str = "Mobile"
+    location:                     str = "New York"
+    merchant_category:            str = "Groceries"
+    ip_address_flag:              int = 0
+    previous_fraudulent_activity: int = 0
+    daily_transaction_count:      int = 5
+    avg_transaction_amount_7d:    float = 100.0
+    failed_transaction_count_7d:  int = 0
+    card_type:                    str = "Visa"
+    card_age:                     int = 60
+    transaction_distance:         float = 500.0
+    authentication_method:        str = "OTP"
+    risk_score:                   float = 0.5
+    is_weekend:                   int = 0
+    timestamp:                    str = ""
+
+
+@app.post("/api/ml/predict", summary="Predict fraud probability for a transaction")
+async def ml_predict(req: PredictRequest):
+    ml = get_ml_pipeline()
+    if not ml.is_ready():
+        raise HTTPException(503, "Model not trained yet. Call POST /api/ml/retrain first.")
+    try:
+        features = req.model_dump()
+        if not features["timestamp"]:
+            features["timestamp"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        return ml.predict(features)
+    except Exception as e:
+        raise HTTPException(500, str(e))
+
+
+_training_status = {"status": "idle", "started_at": None, "result": None}
+
+def _train_background(db_conn_factory):
+    global _training_status
+    _training_status = {"status": "running", "started_at": datetime.now().isoformat(), "result": None}
+    try:
+        conn = db_conn_factory()
+        ml = get_ml_pipeline()
+        result = ml.train(conn)
+        conn.close()
+        _training_status = {"status": "done", "started_at": _training_status["started_at"], "result": result}
+    except Exception as e:
+        _training_status = {"status": "error", "started_at": _training_status["started_at"], "result": {"error": str(e)}}
+
+
+@app.post("/api/ml/retrain", summary="Trigger model retraining on all DB data")
+async def ml_retrain(background_tasks: BackgroundTasks):
+    global _training_status
+    if _training_status["status"] == "running":
+        return {"message": "Training already in progress", **_training_status}
+    background_tasks.add_task(_train_background, get_connection)
+    return {"message": "Training started in background. Poll /api/ml/status for progress."}
+
+
+@app.get("/api/ml/status", summary="Current training job status")
+async def ml_status():
+    return _training_status
+
+
+@app.get("/api/ml/info", summary="Active model info & metrics")
+async def ml_info():
+    return get_ml_pipeline().get_info()
+
+
+@app.get("/api/ml/history", summary="All trained model versions from DB")
+async def ml_history():
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT * FROM ml_models ORDER BY trained_at DESC"
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
 
 if __name__ == "__main__":
     import uvicorn

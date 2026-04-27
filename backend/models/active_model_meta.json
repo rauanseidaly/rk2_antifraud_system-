@@ -1,0 +1,43 @@
+{
+  "version": "20260427_170247",
+  "algorithm": "GradientBoosting",
+  "n_train": 39998,
+  "n_test": 10000,
+  "features": [
+    "transaction_amount",
+    "account_balance",
+    "daily_transaction_count",
+    "avg_transaction_amount_7d",
+    "failed_transaction_count_7d",
+    "card_age",
+    "transaction_distance",
+    "ip_address_flag",
+    "previous_fraudulent_activity",
+    "is_weekend",
+    "amount_to_avg_ratio",
+    "amount_to_balance_ratio",
+    "hour",
+    "day_of_week",
+    "transaction_type",
+    "device_type",
+    "location",
+    "merchant_category",
+    "card_type",
+    "authentication_method"
+  ],
+  "trained_at": "2026-04-27T17:02:47.783206",
+  "roc_auc": 0.8118,
+  "f1": 0.7629,
+  "precision": 0.9995,
+  "recall": 0.6169,
+  "conf_matrix": [
+    [
+      6786,
+      1
+    ],
+    [
+      1231,
+      1982
+    ]
+  ]
+}

@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <title>AntiFraud CRM — Казахстан</title>
+  <title>AntiFraud CRM</title>
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Unbounded:wght@300;400;600;900&display=swap" rel="stylesheet"/>
-  <link rel="stylesheet" href="/static/css/main.css?v=1772286820"/>
+  <link rel="stylesheet" href="/static/css/main.css"/>
 </head>
 <body>
 
@@ -21,37 +21,42 @@
     </div>
     <div class="logo-text">
       <span class="logo-title">ANTIFRAUD</span>
-      <span class="logo-sub">CRM SYSTEM · KZ</span>
+      <span class="logo-sub">CRM SYSTEM · v2</span>
     </div>
   </div>
   <nav class="sidebar-nav">
-    <div class="nav-section-label">ОПЕРАЦИИ</div>
+    <div class="nav-section-label">OPERATIONS</div>
     <a class="nav-item active" data-page="upload" href="#upload">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17,8 12,3 7,8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-      Загрузка CSV
+      Upload CSV
     </a>
     <a class="nav-item" data-page="transactions" href="#transactions">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
-      Транзакции
+      Transactions
     </a>
     <a class="nav-item" data-page="fraud" href="#fraud">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-      Мошенничество
+      Fraud Cases
       <span class="nav-badge" id="fraud-badge">—</span>
     </a>
-    <div class="nav-section-label" style="margin-top:16px">АНАЛИТИКА</div>
+    <div class="nav-section-label" style="margin-top:16px">ANALYTICS</div>
     <a class="nav-item" data-page="dashboard" href="#dashboard">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="8" height="11" rx="1"/><rect x="14" y="3" width="8" height="5" rx="1"/><rect x="14" y="12" width="8" height="9" rx="1"/><rect x="2" y="18" width="8" height="3" rx="1"/></svg>
-      Дашборд
+      Dashboard
     </a>
     <a class="nav-item" data-page="eda" href="#eda">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-      EDA Анализ
+      EDA Analysis
+    </a>
+    <div class="nav-section-label" style="margin-top:16px">MACHINE LEARNING</div>
+    <a class="nav-item" data-page="ml" href="#ml">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 010 14.14M4.93 4.93a10 10 0 000 14.14"/><path d="M15.54 8.46a5 5 0 010 7.07M8.46 8.46a5 5 0 000 7.07"/></svg>
+      ML Predict
     </a>
   </nav>
   <div class="sidebar-status">
     <div class="status-dot" id="api-dot"></div>
-    <span id="api-status">Подключение...</span>
+    <span id="api-status">Connecting...</span>
   </div>
 </aside>
 
@@ -60,8 +65,8 @@
   <!-- ══ UPLOAD ══════════════════════════════════════════════ -->
   <div class="page active" id="page-upload">
     <div class="page-header">
-      <h1 class="page-title">Загрузка транзакций</h1>
-      <p class="page-desc">ETL обработка CSV файла с транзакциями казахстанских банков</p>
+      <h1 class="page-title">Upload Transactions</h1>
+      <p class="page-desc">ETL processing — Fraud Detection Dataset (CSV)</p>
     </div>
     <div class="upload-area" id="drop-zone">
       <div class="upload-icon">
@@ -71,27 +76,27 @@
           <line x1="12" y1="3" x2="12" y2="15"/>
         </svg>
       </div>
-      <p class="upload-text">Перетащите CSV файл сюда</p>
-      <p class="upload-sub">или</p>
-      <label class="btn-primary" for="csv-input">Выбрать файл</label>
+      <p class="upload-text">Drop CSV file here</p>
+      <p class="upload-sub">or</p>
+      <label class="btn-primary" for="csv-input">Choose File</label>
       <input type="file" id="csv-input" accept=".csv" style="display:none"/>
-      <p class="upload-hint">Формат: транзакции казахстанских банков (тенге)</p>
+      <p class="upload-hint">Expected columns: Transaction_ID, User_ID, Transaction_Amount, Fraud_Label …</p>
     </div>
     <div class="etl-progress" id="etl-progress" style="display:none">
       <div class="etl-stages">
-        <div class="etl-stage" id="stage-extract"><div class="stage-icon">📥</div><div class="stage-label">EXTRACT</div><div class="stage-status">Чтение файла</div></div>
+        <div class="etl-stage" id="stage-extract"><div class="stage-icon">📥</div><div class="stage-label">EXTRACT</div><div class="stage-status">Reading file</div></div>
         <div class="stage-arrow">→</div>
-        <div class="etl-stage" id="stage-transform"><div class="stage-icon">⚙️</div><div class="stage-label">TRANSFORM</div><div class="stage-status">Очистка данных</div></div>
+        <div class="etl-stage" id="stage-transform"><div class="stage-icon">⚙️</div><div class="stage-label">TRANSFORM</div><div class="stage-status">Cleaning data</div></div>
         <div class="stage-arrow">→</div>
-        <div class="etl-stage" id="stage-load"><div class="stage-icon">💾</div><div class="stage-label">LOAD</div><div class="stage-status">Запись в БД</div></div>
+        <div class="etl-stage" id="stage-load"><div class="stage-icon">💾</div><div class="stage-label">LOAD</div><div class="stage-status">Writing to DB</div></div>
       </div>
       <div class="progress-bar-wrap"><div class="progress-bar" id="progress-bar"></div></div>
     </div>
     <div class="etl-result" id="etl-result" style="display:none"></div>
     <div class="card" style="margin-top:32px">
       <div class="card-header">
-        <span class="card-title">История загрузок</span>
-        <button class="btn-ghost" onclick="loadEtlLogs()">Обновить</button>
+        <span class="card-title">Upload History</span>
+        <button class="btn-ghost" onclick="loadEtlLogs()">Refresh</button>
       </div>
       <div id="etl-logs-table"></div>
     </div>
@@ -100,54 +105,46 @@
   <!-- ══ TRANSACTIONS ════════════════════════════════════════ -->
   <div class="page" id="page-transactions">
     <div class="page-header">
-      <h1 class="page-title">Транзакции</h1>
-      <p class="page-desc">Полный реестр транзакций</p>
+      <h1 class="page-title">Transactions</h1>
+      <p class="page-desc">Full transaction register</p>
     </div>
     <div class="filters-bar">
-      <input type="text"  class="filter-input" id="f-tx-id"     placeholder="ID транзакции..."/>
-      <input type="text"  class="filter-input" id="f-client-id" placeholder="ИИН клиента..."/>
-      <select class="filter-select" id="f-bank"><option value="">Все банки</option></select>
-      <select class="filter-select" id="f-status">
-        <option value="">Все статусы</option>
-        <option value="completed">Completed</option>
-        <option value="pending">Pending</option>
-        <option value="failed">Failed</option>
-      </select>
+      <input type="text" class="filter-input" id="f-tx-id"     placeholder="Transaction ID…"/>
+      <input type="text" class="filter-input" id="f-user-id"   placeholder="User ID…"/>
+      <select class="filter-select" id="f-location"><option value="">All Locations</option></select>
+      <select class="filter-select" id="f-tx-type"><option value="">All Types</option></select>
+      <select class="filter-select" id="f-category"><option value="">All Categories</option></select>
       <input type="date" class="filter-input" id="f-date-from"/>
       <input type="date" class="filter-input" id="f-date-to"/>
       <button class="btn-primary" onclick="searchTransactions()">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        Найти
+        Search
       </button>
-      <button class="btn-ghost" onclick="clearFilters('tx')">Сброс</button>
+      <button class="btn-ghost" onclick="clearFilters('tx')">Reset</button>
     </div>
-
     <div class="table-toolbar">
       <span class="record-count" id="tx-count"></span>
       <button class="btn-export" id="btn-export-tx" onclick="downloadCSV('btn-export-tx')">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        Скачать CSV
+        Export CSV
       </button>
     </div>
-
     <div class="table-wrap">
       <table class="data-table">
-        <thead>
-          <tr>
-            <th class="sort-th" data-col="transaction_id"  onclick="sortBy('tx','transaction_id')">ID <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="client_id"       onclick="sortBy('tx','client_id')">ИИН <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="bank"            onclick="sortBy('tx','bank')">Банк <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="amount_kzt"      onclick="sortBy('tx','amount_kzt')">Сумма (₸) <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="category"        onclick="sortBy('tx','category')">Категория <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="city"            onclick="sortBy('tx','city')">Город <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="device_type"     onclick="sortBy('tx','device_type')">Устройство <span class="sort-icon">↕</span></th>
-            <th class="sort-th sort-active" data-col="transaction_date" onclick="sortBy('tx','transaction_date')">Дата <span class="sort-icon">↓</span></th>
-            <th class="sort-th" data-col="status"          onclick="sortBy('tx','status')">Статус <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="is_fraud"        onclick="sortBy('tx','is_fraud')">Фрод <span class="sort-icon">↕</span></th>
-          </tr>
-        </thead>
+        <thead><tr>
+          <th class="sort-th" data-col="transaction_id"   onclick="sortBy('tx','transaction_id')">ID <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="user_id"          onclick="sortBy('tx','user_id')">User <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="transaction_amount" onclick="sortBy('tx','transaction_amount')">Amount <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="transaction_type" onclick="sortBy('tx','transaction_type')">Type <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="merchant_category" onclick="sortBy('tx','merchant_category')">Category <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="location"         onclick="sortBy('tx','location')">Location <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="device_type"      onclick="sortBy('tx','device_type')">Device <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="risk_score"       onclick="sortBy('tx','risk_score')">Risk Score <span class="sort-icon">↕</span></th>
+          <th class="sort-th sort-active" data-col="timestamp" onclick="sortBy('tx','timestamp')">Timestamp <span class="sort-icon">↓</span></th>
+          <th class="sort-th" data-col="fraud_label"      onclick="sortBy('tx','fraud_label')">Fraud <span class="sort-icon">↕</span></th>
+        </tr></thead>
         <tbody id="tx-body">
-          <tr><td colspan="10"><div class="empty-state"><p>Перейдите на эту страницу для загрузки данных</p></div></td></tr>
+          <tr><td colspan="10"><div class="empty-state"><p>Navigate here to load data</p></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -157,45 +154,42 @@
   <!-- ══ FRAUD ═══════════════════════════════════════════════ -->
   <div class="page" id="page-fraud">
     <div class="page-header">
-      <h1 class="page-title" style="color:var(--red)">⚠ Мошеннические транзакции</h1>
-      <p class="page-desc">Транзакции с признаком is_fraud = 1</p>
+      <h1 class="page-title" style="color:var(--red)">⚠ Fraud Cases</h1>
+      <p class="page-desc">Transactions with Fraud_Label = 1</p>
     </div>
     <div class="filters-bar">
-      <input type="text" class="filter-input" id="ff-tx-id"     placeholder="ID транзакции..."/>
-      <input type="text" class="filter-input" id="ff-client-id" placeholder="ИИН клиента..."/>
-      <select class="filter-select" id="ff-bank"><option value="">Все банки</option></select>
+      <input type="text" class="filter-input" id="ff-tx-id"   placeholder="Transaction ID…"/>
+      <input type="text" class="filter-input" id="ff-user-id" placeholder="User ID…"/>
+      <select class="filter-select" id="ff-location"><option value="">All Locations</option></select>
+      <select class="filter-select" id="ff-tx-type"><option value="">All Types</option></select>
       <button class="btn-danger" onclick="searchFraud()">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        Найти
+        Search
       </button>
-      <button class="btn-ghost" onclick="clearFilters('fraud')">Сброс</button>
+      <button class="btn-ghost" onclick="clearFilters('fraud')">Reset</button>
     </div>
-
     <div class="table-toolbar">
       <span class="record-count" id="fraud-count"></span>
       <button class="btn-export" id="btn-export-fraud" onclick="downloadCSV('btn-export-fraud')">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        Скачать CSV
+        Export CSV
       </button>
     </div>
-
     <div class="table-wrap">
       <table class="data-table">
-        <thead>
-          <tr>
-            <th class="sort-th" data-col="transaction_id" onclick="sortBy('fraud','transaction_id')">ID <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="client_id"      onclick="sortBy('fraud','client_id')">ИИН <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="bank"           onclick="sortBy('fraud','bank')">Банк <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="amount_kzt"     onclick="sortBy('fraud','amount_kzt')">Сумма (₸) <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="category"       onclick="sortBy('fraud','category')">Категория <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="city"           onclick="sortBy('fraud','city')">Город <span class="sort-icon">↕</span></th>
-            <th class="sort-th" data-col="fraud_reason"   onclick="sortBy('fraud','fraud_reason')">Причина <span class="sort-icon">↕</span></th>
-            <th class="sort-th sort-active" data-col="transaction_date" onclick="sortBy('fraud','transaction_date')">Дата <span class="sort-icon">↓</span></th>
-            <th class="sort-th" data-col="status"         onclick="sortBy('fraud','status')">Статус <span class="sort-icon">↕</span></th>
-          </tr>
-        </thead>
+        <thead><tr>
+          <th class="sort-th" data-col="transaction_id"    onclick="sortBy('fraud','transaction_id')">ID <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="user_id"           onclick="sortBy('fraud','user_id')">User <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="transaction_amount" onclick="sortBy('fraud','transaction_amount')">Amount <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="transaction_type"  onclick="sortBy('fraud','transaction_type')">Type <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="merchant_category" onclick="sortBy('fraud','merchant_category')">Category <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="location"          onclick="sortBy('fraud','location')">Location <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="risk_score"        onclick="sortBy('fraud','risk_score')">Risk Score <span class="sort-icon">↕</span></th>
+          <th class="sort-th" data-col="authentication_method" onclick="sortBy('fraud','authentication_method')">Auth <span class="sort-icon">↕</span></th>
+          <th class="sort-th sort-active" data-col="timestamp" onclick="sortBy('fraud','timestamp')">Timestamp <span class="sort-icon">↓</span></th>
+        </tr></thead>
         <tbody id="fraud-body">
-          <tr><td colspan="9"><div class="empty-state"><p>Перейдите на эту страницу для загрузки данных</p></div></td></tr>
+          <tr><td colspan="9"><div class="empty-state"><p>Navigate here to load data</p></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -205,54 +199,202 @@
   <!-- ══ DASHBOARD ═══════════════════════════════════════════ -->
   <div class="page" id="page-dashboard">
     <div class="page-header">
-      <h1 class="page-title">Дашборд</h1>
-      <p class="page-desc">Сводная аналитика по транзакциям</p>
+      <h1 class="page-title">Dashboard</h1>
+      <p class="page-desc">Analytics overview</p>
     </div>
     <div class="kpi-grid">
-      <div class="kpi-card"><div class="kpi-label">Всего транзакций</div><div class="kpi-value" id="kpi-total">—</div></div>
-      <div class="kpi-card kpi-red"><div class="kpi-label">Мошеннических</div><div class="kpi-value" id="kpi-fraud">—</div></div>
-      <div class="kpi-card"><div class="kpi-label">Уровень фрода</div><div class="kpi-value" id="kpi-rate">—</div></div>
-      <div class="kpi-card"><div class="kpi-label">Уникальных клиентов</div><div class="kpi-value" id="kpi-clients">—</div></div>
-      <div class="kpi-card"><div class="kpi-label">Оборот (₸)</div><div class="kpi-value" id="kpi-amount">—</div></div>
-      <div class="kpi-card kpi-red"><div class="kpi-label">Сумма фрода (₸)</div><div class="kpi-value" id="kpi-fraud-amount">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Total Transactions</div><div class="kpi-value" id="kpi-total">—</div></div>
+      <div class="kpi-card kpi-red"><div class="kpi-label">Fraud Cases</div><div class="kpi-value" id="kpi-fraud">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Fraud Rate</div><div class="kpi-value" id="kpi-rate">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Unique Users</div><div class="kpi-value" id="kpi-clients">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Total Volume ($)</div><div class="kpi-value" id="kpi-amount">—</div></div>
+      <div class="kpi-card kpi-red"><div class="kpi-label">Fraud Volume ($)</div><div class="kpi-value" id="kpi-fraud-amount">—</div></div>
+      <div class="kpi-card kpi-yellow"><div class="kpi-label">Avg Risk Score</div><div class="kpi-value" id="kpi-risk">—</div></div>
+      <div class="kpi-card kpi-red"><div class="kpi-label">Avg Risk (Fraud)</div><div class="kpi-value" id="kpi-risk-fraud">—</div></div>
     </div>
     <div class="charts-grid">
       <div class="card chart-card col-2">
         <div class="card-header">
-          <span class="card-title">Транзакции по дням</span>
+          <span class="card-title">Transactions over time</span>
           <select id="days-select" class="filter-select" style="width:120px" onchange="loadByDate()">
-            <option value="30">30 дней</option><option value="90" selected>90 дней</option>
-            <option value="180">180 дней</option><option value="365">365 дней</option>
+            <option value="30">30 days</option><option value="90" selected>90 days</option>
+            <option value="180">180 days</option><option value="365">365 days</option>
           </select>
         </div>
         <canvas id="chart-by-date" height="220"></canvas>
       </div>
-      <div class="card chart-card"><div class="card-header"><span class="card-title">По банкам</span></div><canvas id="chart-by-bank" height="260"></canvas></div>
-      <div class="card chart-card"><div class="card-header"><span class="card-title">По устройствам</span></div><canvas id="chart-by-device" height="260"></canvas></div>
-      <div class="card chart-card"><div class="card-header"><span class="card-title">Активность по часам</span></div><canvas id="chart-by-hour" height="260"></canvas></div>
-      <div class="card chart-card"><div class="card-header"><span class="card-title">По категориям</span></div><canvas id="chart-by-category" height="260"></canvas></div>
-      <div class="card chart-card"><div class="card-header"><span class="card-title">Причины фрода</span></div><canvas id="chart-fraud-reasons" height="260"></canvas></div>
-      <div class="card chart-card"><div class="card-header"><span class="card-title">Топ городов</span></div><canvas id="chart-by-city" height="260"></canvas></div>
+      <div class="card chart-card"><div class="card-header"><span class="card-title">By Location</span></div><canvas id="chart-by-location" height="260"></canvas></div>
+      <div class="card chart-card"><div class="card-header"><span class="card-title">By Transaction Type</span></div><canvas id="chart-by-tx-type" height="260"></canvas></div>
+      <div class="card chart-card"><div class="card-header"><span class="card-title">By Merchant Category</span></div><canvas id="chart-by-category" height="260"></canvas></div>
+      <div class="card chart-card"><div class="card-header"><span class="card-title">By Device Type</span></div><canvas id="chart-by-device" height="260"></canvas></div>
+      <div class="card chart-card"><div class="card-header"><span class="card-title">By Card Type</span></div><canvas id="chart-by-card" height="260"></canvas></div>
+      <div class="card chart-card"><div class="card-header"><span class="card-title">By Auth Method</span></div><canvas id="chart-by-auth" height="260"></canvas></div>
+      <div class="card chart-card"><div class="card-header"><span class="card-title">Activity by Hour</span></div><canvas id="chart-by-hour" height="260"></canvas></div>
+      <div class="card chart-card col-2"><div class="card-header"><span class="card-title">Risk Score Distribution</span></div><canvas id="chart-risk-dist" height="200"></canvas></div>
     </div>
   </div>
 
   <!-- ══ EDA ═════════════════════════════════════════════════ -->
   <div class="page" id="page-eda">
     <div class="page-header">
-      <h1 class="page-title">EDA — Анализ данных</h1>
-      <p class="page-desc">Exploratory Data Analysis транзакционных данных</p>
+      <h1 class="page-title">EDA — Exploratory Data Analysis</h1>
+      <p class="page-desc">Statistical deep-dive into transaction data</p>
     </div>
     <div class="eda-grid">
-      <div class="card eda-card col-2"><div class="card-header"><span class="card-title">Описательная статистика сумм (₸)</span></div><div class="stats-row" id="eda-amount-stats"></div></div>
-      <div class="card chart-card col-2"><div class="card-header"><span class="card-title">Гистограмма: распределение сумм</span></div><canvas id="chart-amount-dist" height="220"></canvas></div>
-      <div class="card chart-card col-2"><div class="card-header"><span class="card-title">Уровень фрода по банкам (%)</span></div><canvas id="chart-bank-fraud-rate" height="260"></canvas></div>
-      <div class="card eda-card col-2"><div class="card-header"><span class="card-title">Топ-10 клиентов по активности</span></div><div id="top-clients-table"></div></div>
+      <div class="card eda-card col-2"><div class="card-header"><span class="card-title">Transaction Amount — Descriptive Statistics ($)</span></div><div class="stats-row" id="eda-amount-stats"></div></div>
+      <div class="card chart-card col-2"><div class="card-header"><span class="card-title">Amount Distribution</span></div><canvas id="chart-amount-dist" height="220"></canvas></div>
+      <div class="card chart-card col-2"><div class="card-header"><span class="card-title">Fraud Rate by Location (%)</span></div><canvas id="chart-location-fraud-rate" height="260"></canvas></div>
+      <div class="card chart-card col-2"><div class="card-header"><span class="card-title">Fraud Rate by Authentication Method (%)</span></div><canvas id="chart-auth-fraud-rate" height="220"></canvas></div>
+      <div class="card eda-card col-2"><div class="card-header"><span class="card-title">Top 10 Users by Activity</span></div><div id="top-users-table"></div></div>
+    </div>
+  </div>
+
+  <!-- ══ ML ══════════════════════════════════════════════════ -->
+  <div class="page" id="page-ml">
+    <div class="page-header">
+      <h1 class="page-title">ML Fraud Prediction</h1>
+      <p class="page-desc">GradientBoosting model — real-time predict + retrain</p>
+    </div>
+
+    <div class="ml-grid">
+      <!-- Model info card -->
+      <div class="card ml-info-card" id="ml-info-card">
+        <div class="card-header">
+          <span class="card-title">Active Model</span>
+          <button class="btn-primary" onclick="triggerRetrain()" id="btn-retrain">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+            Retrain Model
+          </button>
+        </div>
+        <div id="ml-model-info">
+          <div class="empty-state"><p>Loading model info…</p></div>
+        </div>
+        <div id="ml-training-status" style="display:none" class="training-status"></div>
+      </div>
+
+      <!-- Predict form -->
+      <div class="card">
+        <div class="card-header"><span class="card-title">Predict Single Transaction</span></div>
+        <div class="predict-form">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Transaction Amount ($)</label>
+              <input type="number" id="p-amount" class="filter-input" value="250" step="0.01"/>
+            </div>
+            <div class="form-group">
+              <label>Transaction Type</label>
+              <select id="p-tx-type" class="filter-select">
+                <option>Online</option><option>POS</option><option>ATM Withdrawal</option><option>Bank Transfer</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Account Balance ($)</label>
+              <input type="number" id="p-balance" class="filter-input" value="50000" step="1"/>
+            </div>
+            <div class="form-group">
+              <label>Device Type</label>
+              <select id="p-device" class="filter-select">
+                <option>Mobile</option><option>Laptop</option><option>Tablet</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Location</label>
+              <select id="p-location" class="filter-select">
+                <option>New York</option><option>London</option><option>Sydney</option><option>Tokyo</option><option>Mumbai</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Merchant Category</label>
+              <select id="p-category" class="filter-select">
+                <option>Groceries</option><option>Electronics</option><option>Travel</option><option>Clothing</option><option>Restaurants</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Card Type</label>
+              <select id="p-card" class="filter-select">
+                <option>Visa</option><option>Mastercard</option><option>Amex</option><option>Discover</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Auth Method</label>
+              <select id="p-auth" class="filter-select">
+                <option>OTP</option><option>Biometric</option><option>Password</option><option>PIN</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Avg Amount 7d ($)</label>
+              <input type="number" id="p-avg7" class="filter-input" value="100" step="0.01"/>
+            </div>
+            <div class="form-group">
+              <label>Daily Tx Count</label>
+              <input type="number" id="p-daily-cnt" class="filter-input" value="5"/>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Daily Tx Count</label>
+              <input type="number" id="p-daily-cnt" class="filter-input" value="5"/>
+            </div>
+            <div class="form-group">
+              <label>Failed Tx (7d)</label>
+              <input type="number" id="p-failed" class="filter-input" value="0"/>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Card Age (months)</label>
+              <input type="number" id="p-card-age" class="filter-input" value="60"/>
+            </div>
+            <div class="form-group">
+              <label>Tx Distance (km)</label>
+              <input type="number" id="p-distance" class="filter-input" value="500"/>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>IP Flag</label>
+              <select id="p-ip" class="filter-select"><option value="0">0 — Normal</option><option value="1">1 — Suspicious</option></select>
+            </div>
+            <div class="form-group">
+              <label>Prev Fraud Activity</label>
+              <select id="p-prev-fraud" class="filter-select"><option value="0">0 — No</option><option value="1">1 — Yes</option></select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Is Weekend</label>
+              <select id="p-weekend" class="filter-select"><option value="0">No</option><option value="1">Yes</option></select>
+            </div>
+          </div>
+          <button class="btn-primary" style="width:100%;margin-top:8px" onclick="runPredict()">
+            Run Prediction
+          </button>
+        </div>
+        <div id="predict-result" style="display:none"></div>
+      </div>
+    </div>
+
+    <!-- Model history -->
+    <div class="card" style="margin-top:24px">
+      <div class="card-header">
+        <span class="card-title">Model History</span>
+        <button class="btn-ghost" onclick="loadMlHistory()">Refresh</button>
+      </div>
+      <div id="ml-history-table"></div>
     </div>
   </div>
 
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script src="/static/js/app.js?v=1772286820"></script>
+<script src="/static/js/app.js"></script>
 </body>
 </html>

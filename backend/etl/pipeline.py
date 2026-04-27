@@ -1,376 +1,214 @@
 """
-ETL Pipeline для обработки транзакций с использованием PySpark
+ETL Pipeline — Kaggle Fraud Detection Transactions Dataset
+Columns: Transaction_ID, User_ID, Transaction_Amount, Transaction_Type,
+         Timestamp, Account_Balance, Device_Type, Location, Merchant_Category,
+         IP_Address_Flag, Previous_Fraudulent_Activity, Daily_Transaction_Count,
+         Avg_Transaction_Amount_7d, Failed_Transaction_Count_7d, Card_Type,
+         Card_Age, Transaction_Distance, Authentication_Method, Risk_Score,
+         Is_Weekend, Fraud_Label
 """
 import os
-import sys
 import logging
 from datetime import datetime
-from typing import Tuple, Dict, Any
-
-logger = logging.getLogger(__name__)
-
-# Попытка импорта PySpark, fallback на pandas если не установлен
-try:
-    from pyspark.sql import SparkSession
-    from pyspark.sql import functions as F
-    from pyspark.sql.types import (
-        StructType, StructField, StringType, DoubleType,
-        IntegerType, TimestampType
-    )
-    SPARK_AVAILABLE = True
-except ImportError:
-    SPARK_AVAILABLE = False
-    logger.warning("PySpark не установлен. Используется pandas fallback.")
+from typing import Tuple, Dict
 
 import pandas as pd
 import numpy as np
 
+logger = logging.getLogger(__name__)
 
-TRANSACTION_SCHEMA_SPARK = None
-if SPARK_AVAILABLE:
-    TRANSACTION_SCHEMA_SPARK = StructType([
-        StructField("transaction_id", StringType(), True),
-        StructField("client_id", StringType(), True),
-        StructField("bank", StringType(), True),
-        StructField("sender_account", StringType(), True),
-        StructField("receiver_account", StringType(), True),
-        StructField("amount_kzt", DoubleType(), True),
-        StructField("category", StringType(), True),
-        StructField("city", StringType(), True),
-        StructField("device_type", StringType(), True),
-        StructField("transaction_date", StringType(), True),
-        StructField("status", StringType(), True),
-        StructField("is_fraud", IntegerType(), True),
-        StructField("fraud_reason", StringType(), True),
-        StructField("description", StringType(), True),
-    ])
-
-VALID_BANKS = [
-    "Kaspi Bank", "Halyk Bank", "Jusan Bank", "ForteBank",
-    "Bank CenterCredit", "ATF Bank", "Евразийский Банк", "Нурбанк",
-    "RBK Bank", "Сбербанк Казахстан"
+REQUIRED_COLS = [
+    "transaction_id", "user_id", "transaction_amount", "timestamp", "fraud_label"
 ]
 
-VALID_STATUSES = ["completed", "pending", "failed", "cancelled"]
-VALID_CATEGORIES = [
-    "Перевод", "Оплата товаров", "Коммунальные услуги",
-    "Ресторан", "Транспорт", "Медицина", "Образование",
-    "Развлечения", "Онлайн-покупки", "Снятие наличных"
-]
+# Canonical column map (lowercase)
+COL_MAP = {
+    "transaction_id":               "transaction_id",
+    "user_id":                      "user_id",
+    "transaction_amount":           "transaction_amount",
+    "transaction_type":             "transaction_type",
+    "timestamp":                    "timestamp",
+    "account_balance":              "account_balance",
+    "device_type":                  "device_type",
+    "location":                     "location",
+    "merchant_category":            "merchant_category",
+    "ip_address_flag":              "ip_address_flag",
+    "previous_fraudulent_activity": "previous_fraudulent_activity",
+    "daily_transaction_count":      "daily_transaction_count",
+    "avg_transaction_amount_7d":    "avg_transaction_amount_7d",
+    "failed_transaction_count_7d":  "failed_transaction_count_7d",
+    "card_type":                    "card_type",
+    "card_age":                     "card_age",
+    "transaction_distance":         "transaction_distance",
+    "authentication_method":        "authentication_method",
+    "risk_score":                   "risk_score",
+    "is_weekend":                   "is_weekend",
+    "fraud_label":                  "fraud_label",
+}
+
+DB_COLUMNS = list(COL_MAP.values())
 
 
 class ETLPipeline:
-    """ETL Pipeline для обработки CSV файлов с транзакциями"""
-    
-    def __init__(self):
-        self.spark = None
-        if SPARK_AVAILABLE:
-            try:
-                self.spark = SparkSession.builder \
-                    .appName("AntiFraudETL") \
-                    .config("spark.sql.shuffle.partitions", "4") \
-                    .config("spark.driver.memory", "512m") \
-                    .master("local[*]") \
-                    .getOrCreate()
-                self.spark.sparkContext.setLogLevel("ERROR")
-                logger.info("✅ Spark сессия запущена")
-            except Exception as e:
-                logger.warning(f"Не удалось запустить Spark: {e}. Используется pandas.")
-                self.spark = None
-    
     def extract(self, filepath: str) -> Tuple[pd.DataFrame, Dict]:
-        """
-        EXTRACT: Чтение CSV файла
-        """
         stats = {"total_rows": 0, "extract_errors": []}
-        
         try:
-            df = pd.read_csv(filepath, encoding='utf-8')
-            stats["total_rows"] = len(df)
-            logger.info(f"📥 Extracted {len(df)} rows from {filepath}")
-            return df, stats
+            df = pd.read_csv(filepath, encoding="utf-8")
         except UnicodeDecodeError:
-            df = pd.read_csv(filepath, encoding='cp1251')
-            stats["total_rows"] = len(df)
-            return df, stats
+            df = pd.read_csv(filepath, encoding="cp1251")
         except Exception as e:
             stats["extract_errors"].append(str(e))
-            raise ValueError(f"Ошибка чтения файла: {e}")
-    
+            raise ValueError(f"Read error: {e}")
+
+        stats["total_rows"] = len(df)
+        logger.info(f"📥 Extracted {len(df)} rows from {filepath}")
+        return df, stats
+
     def transform(self, df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict]:
-        """
-        TRANSFORM: Очистка и трансформация данных
-        """
         stats = {
             "original_rows": len(df),
             "dropped_duplicates": 0,
             "dropped_nulls": 0,
             "dropped_invalid": 0,
-            "amount_outliers_capped": 0,
-            "dates_fixed": 0
         }
-        
-        # ── 1. Нормализация имен колонок ──────────────────────────────
-        df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_")
-        
-        # ── 2. Удаление дубликатов по transaction_id ──────────────────
-        if "transaction_id" in df.columns:
-            before = len(df)
-            df = df.drop_duplicates(subset=["transaction_id"])
-            stats["dropped_duplicates"] = before - len(df)
-        
-        # ── 3. Проверка обязательных полей ────────────────────────────
-        required_cols = ["transaction_id", "client_id", "bank", "amount_kzt", "transaction_date"]
-        missing_cols = [c for c in required_cols if c not in df.columns]
-        if missing_cols:
-            raise ValueError(f"Отсутствуют обязательные колонки: {missing_cols}")
-        
+
+        # 1. Normalize column names
+        df.columns = df.columns.str.strip().str.lower()
+
+        # 2. Rename to canonical names
+        df = df.rename(columns={c: COL_MAP.get(c, c) for c in df.columns})
+
+        # 3. Check required columns
+        missing = [c for c in REQUIRED_COLS if c not in df.columns]
+        if missing:
+            raise ValueError(f"Missing required columns: {missing}")
+
+        # 4. Deduplicate
         before = len(df)
-        df = df.dropna(subset=["transaction_id", "client_id", "amount_kzt"])
+        df = df.drop_duplicates(subset=["transaction_id"])
+        stats["dropped_duplicates"] = before - len(df)
+
+        # 5. Drop nulls in required fields
+        before = len(df)
+        df = df.dropna(subset=["transaction_id", "user_id", "transaction_amount"])
         stats["dropped_nulls"] = before - len(df)
-        
-        # Ensure string types for key fields
-        df["transaction_id"] = df["transaction_id"].astype(str)
-        df["client_id"] = df["client_id"].astype(str)
-        
-        # ── 4. Очистка числовых полей ─────────────────────────────────
-        df["amount_kzt"] = pd.to_numeric(df["amount_kzt"], errors="coerce")
+
+        # 6. Numeric cleaning
+        df["transaction_amount"] = pd.to_numeric(df["transaction_amount"], errors="coerce")
         before = len(df)
-        df = df[df["amount_kzt"] > 0]
-        df = df[df["amount_kzt"] <= 50_000_000]  # Макс. 50 млн тенге
+        df = df[df["transaction_amount"] > 0]
         stats["dropped_invalid"] += before - len(df)
-        
-        # Кэппинг аномальных значений (IQR)
-        q99 = df["amount_kzt"].quantile(0.99)
-        outliers = df["amount_kzt"] > q99 * 3
-        stats["amount_outliers_capped"] = outliers.sum()
-        
-        # ── 5. Парсинг и валидация дат ────────────────────────────────
-        df["transaction_date"] = pd.to_datetime(
-            df["transaction_date"], 
-            format="%Y-%m-%d %H:%M:%S", 
-            errors="coerce"
-        )
-        
-        before = len(df)
-        df = df.dropna(subset=["transaction_date"])
-        stats["dates_fixed"] = before - len(df)
-        
-        # Убираем будущие даты
-        df = df[df["transaction_date"] <= pd.Timestamp.now()]
-        
-        # ── 6. Очистка строковых полей ────────────────────────────────
-        str_cols = ["bank", "category", "city", "device_type", "status", "description"]
-        for col in str_cols:
+
+        for col in ["account_balance", "transaction_distance", "avg_transaction_amount_7d", "risk_score"]:
             if col in df.columns:
-                df[col] = df[col].astype(str).str.strip()
-                df[col] = df[col].replace("nan", None)
-        
-        # ── 7. Стандартизация банков ──────────────────────────────────
-        if "bank" in df.columns:
-            df["bank"] = df["bank"].fillna("Неизвестный банк")
-        
-        # ── 8. Нормализация is_fraud ──────────────────────────────────
-        if "is_fraud" in df.columns:
-            df["is_fraud"] = pd.to_numeric(df["is_fraud"], errors="coerce").fillna(0).astype(int)
-            df["is_fraud"] = df["is_fraud"].clip(0, 1)
-        else:
-            df["is_fraud"] = 0
-        
-        # ── 9. Заполнение пустых полей ────────────────────────────────
-        df["fraud_reason"] = df.get("fraud_reason", pd.Series([""] * len(df))).fillna("")
-        df["status"] = df.get("status", pd.Series(["completed"] * len(df))).fillna("completed")
-        df["category"] = df.get("category", pd.Series(["Прочее"] * len(df))).fillna("Прочее")
-        df["description"] = df.get("description", pd.Series([""] * len(df))).fillna("")
-        
-        # ── 10. Добавление вычисляемых полей ─────────────────────────
-        df["fraud_score"] = df["is_fraud"].astype(float)
-        
-        # Конвертируем дату обратно в строку для SQLite
-        df["transaction_date"] = df["transaction_date"].dt.strftime("%Y-%m-%d %H:%M:%S")
-        
-        stats["valid_rows"] = len(df)
-        logger.info(f"✅ Transform: {stats['original_rows']} → {stats['valid_rows']} rows")
-        logger.info(f"   Дубликаты удалены: {stats['dropped_duplicates']}")
-        logger.info(f"   Нулевые значения: {stats['dropped_nulls']}")
-        logger.info(f"   Невалидные записи: {stats['dropped_invalid']}")
-        
-        return df, stats
-    
-    def transform_with_spark(self, filepath: str) -> Tuple[pd.DataFrame, Dict]:
-        """
-        TRANSFORM с использованием PySpark (если доступен)
-        """
-        stats = {}
-        
-        df_spark = self.spark.read.csv(
-            filepath,
-            header=True,
-            inferSchema=False,
-            schema=TRANSACTION_SCHEMA_SPARK
-        )
-        
-        total = df_spark.count()
-        stats["total_rows"] = total
-        
-        # Дедупликация
-        df_spark = df_spark.dropDuplicates(["transaction_id"])
-        
-        # Удаление null в обязательных полях
-        df_spark = df_spark.dropna(subset=["transaction_id", "client_id", "amount_kzt"])
-        
-        # Фильтр суммы
-        df_spark = df_spark.filter(
-            (F.col("amount_kzt") > 0) & (F.col("amount_kzt") <= 50_000_000)
-        )
-        
-        # Парсинг даты
-        df_spark = df_spark.withColumn(
-            "transaction_date",
-            F.to_timestamp("transaction_date", "yyyy-MM-dd HH:mm:ss")
-        )
-        df_spark = df_spark.dropna(subset=["transaction_date"])
-        df_spark = df_spark.filter(F.col("transaction_date") <= F.current_timestamp())
-        
-        # Форматируем дату обратно
-        df_spark = df_spark.withColumn(
-            "transaction_date",
-            F.date_format("transaction_date", "yyyy-MM-dd HH:mm:ss")
-        )
-        
-        # Нормализация
-        df_spark = df_spark.withColumn("is_fraud", F.coalesce(F.col("is_fraud"), F.lit(0)))
-        df_spark = df_spark.withColumn("fraud_score", F.col("is_fraud").cast(DoubleType()))
-        df_spark = df_spark.fillna({
-            "fraud_reason": "",
-            "status": "completed",
-            "category": "Прочее",
-            "description": ""
-        })
-        
-        valid_rows = df_spark.count()
-        stats["valid_rows"] = valid_rows
-        stats["dropped_duplicates"] = total - valid_rows
-        
-        # Конвертация в pandas для загрузки в SQLite
-        df_pandas = df_spark.toPandas()
-        
-        return df_pandas, stats
-    
-    def load(self, df: pd.DataFrame, db_conn, etl_log_id: int) -> Dict:
-        """
-        LOAD: Загрузка данных в SQLite
-        """
-        stats = {"inserted": 0, "skipped": 0, "errors": []}
-        
-        cursor = db_conn.cursor()
-        
-        # Загружаем клиентов
-        clients = df["client_id"].unique()
-        for client_id in clients:
-            try:
-                cursor.execute(
-                    "INSERT OR IGNORE INTO clients (client_id) VALUES (?)",
-                    (str(client_id),)
-                )
-            except Exception:
-                pass
-        
-        # Загружаем транзакции
-        columns = [
-            "transaction_id", "client_id", "bank", "sender_account",
-            "receiver_account", "amount_kzt", "category", "city",
-            "device_type", "transaction_date", "status", "is_fraud",
-            "fraud_reason", "fraud_score", "description"
-        ]
-        
-        # Убеждаемся что все нужные колонки есть
-        for col in columns:
+                df[col] = pd.to_numeric(df[col], errors="coerce")
+
+        for col in ["ip_address_flag", "previous_fraudulent_activity",
+                    "daily_transaction_count", "failed_transaction_count_7d",
+                    "card_age", "is_weekend", "fraud_label"]:
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).astype(int)
+
+        # 7. Fraud label: clip to 0/1
+        df["fraud_label"] = df["fraud_label"].clip(0, 1)
+
+        # 8. Parse timestamp
+        df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
+        before = len(df)
+        df = df.dropna(subset=["timestamp"])
+        stats["dropped_invalid"] += before - len(df)
+        df = df[df["timestamp"] <= pd.Timestamp.now()]
+        df["timestamp"] = df["timestamp"].dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        # 9. String cleanup
+        for col in ["transaction_type", "device_type", "location",
+                    "merchant_category", "card_type", "authentication_method"]:
+            if col in df.columns:
+                df[col] = df[col].astype(str).str.strip().replace("nan", None)
+
+        # 10. Cast IDs to str
+        df["transaction_id"] = df["transaction_id"].astype(str)
+        df["user_id"] = df["user_id"].astype(str)
+
+        # 11. Keep only DB columns (add missing as None)
+        for col in DB_COLUMNS:
             if col not in df.columns:
                 df[col] = None
-        
+
+        stats["valid_rows"] = len(df)
+        logger.info(f"✅ Transform: {stats['original_rows']} → {stats['valid_rows']} rows")
+        return df[DB_COLUMNS], stats
+
+    def load(self, df: pd.DataFrame, db_conn, log_id: int) -> Dict:
+        stats = {"inserted": 0, "skipped": 0, "errors": []}
+        cursor = db_conn.cursor()
+
+        # Insert users
+        for uid in df["user_id"].unique():
+            try:
+                cursor.execute("INSERT OR IGNORE INTO users (user_id) VALUES (?)", (str(uid),))
+            except Exception:
+                pass
+
         insert_sql = f"""
-            INSERT OR IGNORE INTO transactions 
-            ({', '.join(columns)})
-            VALUES ({', '.join(['?' for _ in columns])})
+            INSERT OR IGNORE INTO transactions ({', '.join(DB_COLUMNS)})
+            VALUES ({', '.join(['?' for _ in DB_COLUMNS])})
         """
-        
+
+        def to_py(val):
+            if isinstance(val, float) and np.isnan(val):
+                return None
+            if hasattr(val, "item"):
+                return val.item()
+            return val
+
         for _, row in df.iterrows():
             try:
-                def to_py(val):
-                    if pd.isna(val) if not isinstance(val, str) else False:
-                        return None
-                    # Convert numpy types to native Python
-                    if hasattr(val, 'item'):
-                        return val.item()
-                    return val
-
-                values = tuple(to_py(row.get(col)) for col in columns)
+                values = tuple(to_py(row.get(col)) for col in DB_COLUMNS)
                 cursor.execute(insert_sql, values)
                 stats["inserted"] += 1
             except Exception as e:
                 stats["skipped"] += 1
                 if len(stats["errors"]) < 10:
                     stats["errors"].append(str(e))
-        
+
         db_conn.commit()
         logger.info(f"💾 Loaded: {stats['inserted']} inserted, {stats['skipped']} skipped")
         return stats
-    
+
     def run(self, filepath: str, db_conn) -> Dict:
-        """
-        Запуск полного ETL пайплайна
-        """
         started_at = datetime.now()
         result = {
             "status": "success",
             "filename": os.path.basename(filepath),
             "started_at": started_at.isoformat(),
         }
-        
+
         cursor = db_conn.cursor()
         cursor.execute(
             "INSERT INTO etl_logs (filename, status, started_at) VALUES (?, 'running', ?)",
-            (os.path.basename(filepath), started_at)
+            (os.path.basename(filepath), started_at),
         )
         log_id = cursor.lastrowid
         db_conn.commit()
-        
+
         try:
-            # EXTRACT
-            if self.spark and SPARK_AVAILABLE:
-                try:
-                    df, transform_stats = self.transform_with_spark(filepath)
-                    extract_stats = {"total_rows": transform_stats.get("total_rows", len(df))}
-                except Exception as e:
-                    logger.warning(f"Spark failed: {e}, fallback to pandas")
-                    df, extract_stats = self.extract(filepath)
-                    df, transform_stats = self.transform(df)
-            else:
-                df, extract_stats = self.extract(filepath)
-                df, transform_stats = self.transform(df)
-            
-            # LOAD
+            df, extract_stats = self.extract(filepath)
+            df, transform_stats = self.transform(df)
             load_stats = self.load(df, db_conn, log_id)
-            
-            # Статистика
+
             total_rows = extract_stats.get("total_rows", 0)
             valid_rows = transform_stats.get("valid_rows", len(df))
-            fraud_count = int(df["is_fraud"].sum()) if "is_fraud" in df.columns else 0
-            
+            fraud_count = int(df["fraud_label"].sum()) if "fraud_label" in df.columns else 0
+
             cursor.execute("""
                 UPDATE etl_logs SET
                     total_rows=?, valid_rows=?, invalid_rows=?,
                     fraud_detected=?, status='success', finished_at=?
                 WHERE id=?
-            """, (
-                total_rows, valid_rows,
-                total_rows - valid_rows,
-                fraud_count,
-                datetime.now(), log_id
-            ))
+            """, (total_rows, valid_rows, total_rows - valid_rows, fraud_count, datetime.now(), log_id))
             db_conn.commit()
-            
+
             result.update({
                 "log_id": log_id,
                 "total_rows": total_rows,
@@ -379,17 +217,17 @@ class ETLPipeline:
                 "fraud_detected": fraud_count,
                 "inserted": load_stats["inserted"],
                 "skipped": load_stats["skipped"],
-                "finished_at": datetime.now().isoformat()
+                "finished_at": datetime.now().isoformat(),
             })
-            
+
         except Exception as e:
             cursor.execute(
                 "UPDATE etl_logs SET status='error', error_message=?, finished_at=? WHERE id=?",
-                (str(e), datetime.now(), log_id)
+                (str(e), datetime.now(), log_id),
             )
             db_conn.commit()
             result["status"] = "error"
             result["error"] = str(e)
             logger.error(f"ETL Error: {e}")
-        
+
         return result

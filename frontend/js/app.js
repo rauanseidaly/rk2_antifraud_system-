@@ -1,13 +1,13 @@
 /* ════════════════════════════════════════════════════════════
-   AntiFraud CRM — Frontend Logic
+   AntiFraud CRM — Frontend v2
+   Dataset: Kaggle Fraud Detection Transactions Dataset
 ════════════════════════════════════════════════════════════ */
 const API = window.location.origin;
 const charts = {};
 
-// Состояние сортировки
 const sortState = {
-  tx:    { col: 'transaction_date', dir: 'desc' },
-  fraud: { col: 'transaction_date', dir: 'desc' },
+  tx:    { col: 'timestamp', dir: 'desc' },
+  fraud: { col: 'timestamp', dir: 'desc' },
 };
 
 // ── Router ────────────────────────────────────────────────────
@@ -21,6 +21,7 @@ function navigate(page) {
   if (page === 'dashboard')    loadDashboard();
   if (page === 'eda')          loadEDA();
   if (page === 'upload')       loadEtlLogs();
+  if (page === 'ml')           loadMlPage();
 }
 document.querySelectorAll('.nav-item').forEach(el =>
   el.addEventListener('click', e => { e.preventDefault(); navigate(el.dataset.page); })
@@ -31,77 +32,70 @@ async function checkApiStatus() {
   try {
     const data = await fetch(`${API}/api/dashboard/stats`).then(r => r.json());
     document.getElementById('api-dot').className = 'status-dot online';
-    document.getElementById('api-status').textContent = 'Система онлайн';
+    document.getElementById('api-status').textContent = 'System online';
     document.getElementById('fraud-badge').textContent = fmtNum(data.fraud_transactions || 0);
   } catch {
     document.getElementById('api-dot').className = 'status-dot error';
-    document.getElementById('api-status').textContent = 'Нет соединения';
+    document.getElementById('api-status').textContent = 'No connection';
   }
 }
 
-// ── Banks ─────────────────────────────────────────────────────
-async function loadBanks() {
+// ── Filter options ────────────────────────────────────────────
+async function loadFilterOptions() {
   try {
-    const banks = await fetch(`${API}/api/banks`).then(r => r.json());
-    ['f-bank','ff-bank'].forEach(id => {
+    const opts = await fetch(`${API}/api/filter-options`).then(r => r.json());
+
+    const fillSelect = (id, values) => {
       const sel = document.getElementById(id);
       if (!sel) return;
-      const cur = sel.value;
       while (sel.options.length > 1) sel.remove(1);
-      banks.filter(b => b && b !== 'None').forEach(b => {
+      values.forEach(v => {
         const o = document.createElement('option');
-        o.value = b; o.textContent = b; sel.appendChild(o);
+        o.value = v; o.textContent = v; sel.appendChild(o);
       });
-      if (cur) sel.value = cur;
-    });
-  } catch(e) { console.warn('loadBanks:', e); }
+    };
+
+    ['f-location', 'ff-location'].forEach(id => fillSelect(id, opts.locations || []));
+    ['f-tx-type',  'ff-tx-type' ].forEach(id => fillSelect(id, opts.transaction_types || []));
+    fillSelect('f-category', opts.merchant_categories || []);
+  } catch(e) { console.warn('loadFilterOptions:', e); }
 }
 
 // ── Helpers ───────────────────────────────────────────────────
-const fmtNum = n => (n == null || n === '') ? '—' : Number(n).toLocaleString('ru-RU');
-const fmtDate = s => s ? s.replace('T',' ').slice(0,16) : '—';
-
-function fmtAmount(n) {
-  if (n == null) return '—';
-  const v = Number(n);
-  if (v >= 1e6) return (v/1e6).toFixed(1)+'М ₸';
-  if (v >= 1e3) return (v/1e3).toFixed(1)+'К ₸';
-  return fmtNum(v)+' ₸';
-}
-
-const statusBadge = s => {
-  const m = {completed:'badge-green',pending:'badge-yellow',failed:'badge-red',cancelled:'badge-gray'};
-  return `<span class="badge ${m[s]||'badge-gray'}">${s||'—'}</span>`;
+const fmtNum  = n  => (n == null || n === '') ? '—' : Number(n).toLocaleString('en-US');
+const fmtDate = s  => s ? s.replace('T',' ').slice(0,16) : '—';
+const fmtAmt  = n  => n == null ? '—' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+const pctBar  = v  => {
+  const p = Math.min(Math.max(Number(v||0)*100, 0), 100);
+  const cls = p >= 70 ? 'risk-high' : p >= 40 ? 'risk-mid' : 'risk-low';
+  return `<div class="risk-bar-wrap"><div class="risk-bar ${cls}" style="width:${p.toFixed(0)}%"></div><span class="risk-val">${Number(v||0).toFixed(3)}</span></div>`;
 };
+
 const fraudBadge = v => v
   ? `<span class="badge badge-red">FRAUD</span>`
   : `<span class="badge badge-green">OK</span>`;
+
 const shortId = id => id
-  ? `<span class="tx-id" title="${id}">${id.slice(0,18)}…</span>` : '—';
-const deviceIcon = d =>
-  ({mobile_app:'📱',web:'🌐',pos_terminal:'💳',atm:'🏧',ussd:'📞'})[d]||'';
+  ? `<span class="tx-id" title="${id}">${String(id).slice(0,14)}…</span>` : '—';
 
-function fraudReasonBadge(r) {
-  if (!r) return '<span class="badge badge-gray">—</span>';
-  const m = {
-    high_amount_unusual_time:    ['badge-red',    '🌙 Сумма ночью'],
-    international_transfer:      ['badge-red',    '🌐 Международный'],
-    multiple_small_transactions: ['badge-yellow', '🔢 Дробление'],
-    rapid_transactions:          ['badge-yellow', '⚡ Быстрые'],
-    unusual_location:            ['badge-blue',   '📍 Локация'],
-  };
-  const [cls,lbl] = m[r]||['badge-gray',r];
-  return `<span class="badge ${cls}">${lbl}</span>`;
-}
+const txTypeBadge = t => {
+  const m = { 'Online':'badge-blue', 'POS':'badge-green', 'ATM Withdrawal':'badge-yellow', 'Bank Transfer':'badge-gray' };
+  return `<span class="badge ${m[t]||'badge-gray'}">${t||'—'}</span>`;
+};
+const authBadge = a => {
+  const m = { 'Biometric':'badge-green', 'OTP':'badge-blue', 'Password':'badge-yellow', 'PIN':'badge-gray' };
+  return `<span class="badge ${m[a]||'badge-gray'}">${a||'—'}</span>`;
+};
 
-// ── Параметры фильтров ────────────────────────────────────────
+// ── Filter params ─────────────────────────────────────────────
 function getTxParams() {
   const p = new URLSearchParams();
   const v = id => document.getElementById(id)?.value.trim()||'';
-  if (v('f-tx-id'))     p.set('transaction_id', v('f-tx-id'));
-  if (v('f-client-id')) p.set('client_id', v('f-client-id'));
-  if (v('f-bank'))      p.set('bank', v('f-bank'));
-  if (v('f-status'))    p.set('status', v('f-status'));
+  if (v('f-tx-id'))    p.set('transaction_id', v('f-tx-id'));
+  if (v('f-user-id'))  p.set('user_id', v('f-user-id'));
+  if (v('f-location')) p.set('location', v('f-location'));
+  if (v('f-tx-type'))  p.set('transaction_type', v('f-tx-type'));
+  if (v('f-category')) p.set('merchant_category', v('f-category'));
   if (v('f-date-from')) p.set('date_from', v('f-date-from'));
   if (v('f-date-to'))   p.set('date_to', v('f-date-to'));
   p.set('sort_by',  sortState.tx.col);
@@ -113,21 +107,20 @@ function getFraudParams() {
   const p = new URLSearchParams();
   p.set('fraud_only','true');
   const v = id => document.getElementById(id)?.value.trim()||'';
-  if (v('ff-tx-id'))     p.set('transaction_id', v('ff-tx-id'));
-  if (v('ff-client-id')) p.set('client_id', v('ff-client-id'));
-  if (v('ff-bank'))      p.set('bank', v('ff-bank'));
+  if (v('ff-tx-id'))    p.set('transaction_id', v('ff-tx-id'));
+  if (v('ff-user-id'))  p.set('user_id', v('ff-user-id'));
+  if (v('ff-location')) p.set('location', v('ff-location'));
+  if (v('ff-tx-type'))  p.set('transaction_type', v('ff-tx-type'));
   p.set('sort_by',  sortState.fraud.col);
   p.set('sort_dir', sortState.fraud.dir);
   return p;
 }
 
-// ── Сортировка ────────────────────────────────────────────────
+// ── Sort ──────────────────────────────────────────────────────
 function sortBy(table, col) {
   const s = sortState[table];
   s.dir = (s.col === col && s.dir === 'desc') ? 'asc' : 'desc';
   s.col = col;
-
-  // Обновить иконки
   const pageId = table === 'tx' ? 'page-transactions' : 'page-fraud';
   document.querySelectorAll(`#${pageId} .sort-th`).forEach(th => {
     th.classList.remove('sort-active');
@@ -140,7 +133,6 @@ function sortBy(table, col) {
     const icon = activeTh.querySelector('.sort-icon');
     if (icon) icon.textContent = s.dir === 'asc' ? ' ↑' : ' ↓';
   }
-
   if (table === 'tx')    loadTransactions(1);
   if (table === 'fraud') loadFraud(1);
 }
@@ -168,39 +160,37 @@ async function uploadFile(file) {
   prog.style.display = 'block'; res.style.display = 'none';
   res.className = 'etl-result';
   setStage('extract','active'); setProgress(20);
-
   const fd = new FormData(); fd.append('file', file);
-  setTimeout(()=>{ setStage('extract','done'); setStage('transform','active'); setProgress(55); }, 800);
-
+  setTimeout(() => { setStage('extract','done'); setStage('transform','active'); setProgress(55); }, 800);
   try {
     const data = await fetch(`${API}/api/upload`,{method:'POST',body:fd}).then(r=>r.json());
     setStage('transform','done'); setStage('load','active'); setProgress(85);
-    setTimeout(()=>{
+    setTimeout(() => {
       setStage('load','done'); setProgress(100);
-      if (data.status==='success') {
+      if (data.status === 'success') {
         res.className='etl-result success';
         res.innerHTML=`
           <div style="font-family:'Unbounded',sans-serif;font-size:14px;color:var(--green);margin-bottom:16px">
-            ✅ ETL завершён — ${file.name}
+            ✅ ETL Complete — ${file.name}
           </div>
           <div class="result-grid">
-            <div class="result-item"><div class="result-label">Всего строк</div><div class="result-val">${fmtNum(data.total_rows)}</div></div>
-            <div class="result-item"><div class="result-label">Валидных</div><div class="result-val green">${fmtNum(data.valid_rows)}</div></div>
-            <div class="result-item"><div class="result-label">Удалено</div><div class="result-val">${fmtNum(data.invalid_rows)}</div></div>
-            <div class="result-item"><div class="result-label">Фрод</div><div class="result-val red">${fmtNum(data.fraud_detected)}</div></div>
-            <div class="result-item"><div class="result-label">Загружено</div><div class="result-val green">${fmtNum(data.inserted)}</div></div>
-            <div class="result-item"><div class="result-label">Пропущено</div><div class="result-val">${fmtNum(data.skipped)}</div></div>
+            <div class="result-item"><div class="result-label">Total rows</div><div class="result-val">${fmtNum(data.total_rows)}</div></div>
+            <div class="result-item"><div class="result-label">Valid</div><div class="result-val green">${fmtNum(data.valid_rows)}</div></div>
+            <div class="result-item"><div class="result-label">Removed</div><div class="result-val">${fmtNum(data.invalid_rows)}</div></div>
+            <div class="result-item"><div class="result-label">Fraud</div><div class="result-val red">${fmtNum(data.fraud_detected)}</div></div>
+            <div class="result-item"><div class="result-label">Inserted</div><div class="result-val green">${fmtNum(data.inserted)}</div></div>
+            <div class="result-item"><div class="result-label">Skipped</div><div class="result-val">${fmtNum(data.skipped)}</div></div>
           </div>`;
       } else {
         res.className='etl-result error';
-        res.innerHTML=`<div style="color:var(--red)">❌ Ошибка: ${data.error||'Неизвестная'}</div>`;
+        res.innerHTML=`<div style="color:var(--red)">❌ Error: ${data.error||'Unknown'}</div>`;
       }
       res.style.display='block';
-      loadEtlLogs(); checkApiStatus(); loadBanks();
+      loadEtlLogs(); checkApiStatus(); loadFilterOptions();
     }, 600);
   } catch(e) {
     res.className='etl-result error';
-    res.innerHTML=`<div style="color:var(--red)">❌ Ошибка соединения: ${e.message}</div>`;
+    res.innerHTML=`<div style="color:var(--red)">❌ Connection error: ${e.message}</div>`;
     res.style.display='block'; setProgress(0);
   }
 }
@@ -212,12 +202,12 @@ async function loadEtlLogs() {
   try {
     const logs = await fetch(`${API}/api/etl/logs`).then(r=>r.json());
     const c = document.getElementById('etl-logs-table');
-    if (!logs.length) { c.innerHTML=`<div class="empty-state"><p>Загрузок пока нет</p></div>`; return; }
+    if (!logs.length) { c.innerHTML=`<div class="empty-state"><p>No uploads yet</p></div>`; return; }
     c.innerHTML = logs.map(l=>`
       <div class="etl-log-row">
         <span class="etl-log-file">📄 ${l.filename}</span>
-        <span class="etl-log-meta">${fmtNum(l.total_rows)} строк</span>
-        <span class="etl-log-meta">${fmtNum(l.fraud_detected)} фрод</span>
+        <span class="etl-log-meta">${fmtNum(l.total_rows)} rows</span>
+        <span class="etl-log-meta">${fmtNum(l.fraud_detected)} fraud</span>
         <span class="badge ${l.status==='success'?'badge-green':l.status==='running'?'badge-yellow':'badge-red'}">${l.status}</span>
         <span class="etl-log-meta">${fmtDate(l.started_at)}</span>
       </div>`).join('');
@@ -229,16 +219,14 @@ async function loadTransactions(page=1) {
   const params = getTxParams();
   params.set('page', page);
   params.set('per_page', 20);
-
   document.getElementById('tx-body').innerHTML =
-    `<tr><td colspan="10" style="text-align:center;padding:40px;color:var(--text3)">⏳ Загрузка...</td></tr>`;
-
+    `<tr><td colspan="10" style="text-align:center;padding:40px;color:var(--text3)">⏳ Loading…</td></tr>`;
   try {
     const data = await fetch(`${API}/api/transactions?${params}`).then(r=>r.json());
     renderTxTable(data, page);
   } catch(e) {
     document.getElementById('tx-body').innerHTML =
-      `<tr><td colspan="10" style="color:var(--red);text-align:center;padding:40px">Ошибка: ${e.message}</td></tr>`;
+      `<tr><td colspan="10" style="color:var(--red);text-align:center;padding:40px">Error: ${e.message}</td></tr>`;
   }
 }
 
@@ -246,24 +234,24 @@ function renderTxTable(data, page) {
   const tbody = document.getElementById('tx-body');
   const count = document.getElementById('tx-count');
   if (!data.data?.length) {
-    tbody.innerHTML=`<tr><td colspan="10"><div class="empty-state"><p>Транзакции не найдены</p></div></td></tr>`;
+    tbody.innerHTML=`<tr><td colspan="10"><div class="empty-state"><p>No transactions found</p></div></td></tr>`;
     document.getElementById('tx-pagination').innerHTML='';
-    count.textContent='0 записей'; return;
+    count.textContent='0 records'; return;
   }
-  count.textContent = `${fmtNum(data.total)} записей`;
+  count.textContent = `${fmtNum(data.total)} records`;
   tbody.innerHTML = data.data.map(tx=>`
-    <tr class="${tx.is_fraud?'fraud-row':''}">
+    <tr class="${tx.fraud_label?'fraud-row':''}">
       <td>${shortId(tx.transaction_id)}</td>
-      <td><code style="font-size:11px">${tx.client_id||'—'}</code></td>
-      <td>${tx.bank||'—'}</td>
-      <td style="font-weight:600;color:${tx.is_fraud?'var(--red)':'var(--text)'}">
-        ${fmtNum(tx.amount_kzt)} ₸</td>
-      <td>${tx.category||'—'}</td>
-      <td>${tx.city||'—'}</td>
-      <td>${deviceIcon(tx.device_type)} ${tx.device_type||'—'}</td>
-      <td style="color:var(--text2)">${fmtDate(tx.transaction_date)}</td>
-      <td>${statusBadge(tx.status)}</td>
-      <td>${fraudBadge(tx.is_fraud)}</td>
+      <td><code style="font-size:11px">${tx.user_id||'—'}</code></td>
+      <td style="font-weight:600;color:${tx.fraud_label?'var(--red)':'var(--text)'}">
+        ${fmtAmt(tx.transaction_amount)}</td>
+      <td>${txTypeBadge(tx.transaction_type)}</td>
+      <td>${tx.merchant_category||'—'}</td>
+      <td>${tx.location||'—'}</td>
+      <td>${tx.device_type||'—'}</td>
+      <td>${pctBar(tx.risk_score)}</td>
+      <td style="color:var(--text2)">${fmtDate(tx.timestamp)}</td>
+      <td>${fraudBadge(tx.fraud_label)}</td>
     </tr>`).join('');
   renderPagination('tx-pagination', data.page, data.pages, data.total, loadTransactions);
 }
@@ -272,17 +260,16 @@ function searchTransactions() { loadTransactions(1); }
 
 function clearFilters(type) {
   if (type==='tx') {
-    ['f-tx-id','f-client-id','f-date-from','f-date-to'].forEach(id=>{
+    ['f-tx-id','f-user-id','f-date-from','f-date-to'].forEach(id=>{
       const el=document.getElementById(id); if(el) el.value='';
     });
-    document.getElementById('f-bank').value='';
-    document.getElementById('f-status').value='';
+    ['f-location','f-tx-type','f-category'].forEach(id=>{
+      const el=document.getElementById(id); if(el) el.value='';
+    });
     loadTransactions(1);
   } else {
-    ['ff-tx-id','ff-client-id'].forEach(id=>{
-      const el=document.getElementById(id); if(el) el.value='';
-    });
-    document.getElementById('ff-bank').value='';
+    ['ff-tx-id','ff-user-id'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+    ['ff-location','ff-tx-type'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
     loadFraud(1);
   }
 }
@@ -292,10 +279,8 @@ async function loadFraud(page=1) {
   const params = getFraudParams();
   params.set('page', page);
   params.set('per_page', 20);
-
   document.getElementById('fraud-body').innerHTML =
-    `<tr><td colspan="9" style="text-align:center;padding:40px;color:var(--text3)">⏳ Загрузка...</td></tr>`;
-
+    `<tr><td colspan="9" style="text-align:center;padding:40px;color:var(--text3)">⏳ Loading…</td></tr>`;
   try {
     const data = await fetch(`${API}/api/transactions?${params}`).then(r=>r.json());
     renderFraudTable(data, page);
@@ -306,22 +291,22 @@ function renderFraudTable(data, page) {
   const tbody = document.getElementById('fraud-body');
   const count = document.getElementById('fraud-count');
   if (!data.data?.length) {
-    tbody.innerHTML=`<tr><td colspan="9"><div class="empty-state"><p>Мошеннические транзакции не найдены</p></div></td></tr>`;
+    tbody.innerHTML=`<tr><td colspan="9"><div class="empty-state"><p>No fraud cases found</p></div></td></tr>`;
     document.getElementById('fraud-pagination').innerHTML='';
-    count.textContent='0 записей'; return;
+    count.textContent='0 records'; return;
   }
-  count.textContent = `${fmtNum(data.total)} записей`;
+  count.textContent = `${fmtNum(data.total)} records`;
   tbody.innerHTML = data.data.map(tx=>`
     <tr class="fraud-row">
       <td>${shortId(tx.transaction_id)}</td>
-      <td><code style="font-size:11px">${tx.client_id||'—'}</code></td>
-      <td>${tx.bank||'—'}</td>
-      <td style="font-weight:600;color:var(--red)">${fmtNum(tx.amount_kzt)} ₸</td>
-      <td>${tx.category||'—'}</td>
-      <td>${tx.city||'—'}</td>
-      <td>${fraudReasonBadge(tx.fraud_reason)}</td>
-      <td style="color:var(--text2)">${fmtDate(tx.transaction_date)}</td>
-      <td>${statusBadge(tx.status)}</td>
+      <td><code style="font-size:11px">${tx.user_id||'—'}</code></td>
+      <td style="font-weight:600;color:var(--red)">${fmtAmt(tx.transaction_amount)}</td>
+      <td>${txTypeBadge(tx.transaction_type)}</td>
+      <td>${tx.merchant_category||'—'}</td>
+      <td>${tx.location||'—'}</td>
+      <td>${pctBar(tx.risk_score)}</td>
+      <td>${authBadge(tx.authentication_method)}</td>
+      <td style="color:var(--text2)">${fmtDate(tx.timestamp)}</td>
     </tr>`).join('');
   renderPagination('fraud-pagination', data.page, data.pages, data.total, loadFraud);
 }
@@ -330,57 +315,37 @@ function searchFraud() { loadFraud(1); }
 
 // ── CSV Export ────────────────────────────────────────────────
 function downloadCSV(btnId) {
-  const btn = document.getElementById(btnId);
-  if (!btn) return;
-
+  const btn = document.getElementById(btnId); if (!btn) return;
   const params = btnId==='btn-export-fraud' ? getFraudParams() : getTxParams();
-  params.set('page', 1);
-  params.set('per_page', 99999);
-
-  const orig = btn.innerHTML;
-  btn.innerHTML='⏳ Подготовка...'; btn.disabled=true;
-
+  params.set('page', 1); params.set('per_page', 99999);
+  const orig = btn.innerHTML; btn.innerHTML='⏳ Preparing…'; btn.disabled=true;
   fetch(`${API}/api/transactions?${params}`)
     .then(r=>r.json())
     .then(data=>{
-      if (!data.data?.length){ alert('Нет данных для экспорта'); return; }
-      triggerDownload(buildCSV(data.data), buildFilename(params));
+      if (!data.data?.length){ alert('No data to export'); return; }
+      const cols = ['transaction_id','user_id','transaction_amount','transaction_type',
+        'timestamp','account_balance','device_type','location','merchant_category',
+        'ip_address_flag','previous_fraudulent_activity','daily_transaction_count',
+        'avg_transaction_amount_7d','failed_transaction_count_7d','card_type',
+        'card_age','transaction_distance','authentication_method','risk_score',
+        'is_weekend','fraud_label'];
+      const esc = v => { const s=String(v??'').replace(/"/g,'""'); return s.includes(',')||s.includes('"')||s.includes('\n')?`"${s}"`:s; };
+      const csv = '\uFEFF' + [cols.join(','), ...data.data.map(r=>cols.map(c=>esc(r[c])).join(','))].join('\n');
+      const a = Object.assign(document.createElement('a'),{
+        href: URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'})),
+        download: `fraud_transactions_${new Date().toISOString().slice(0,10)}.csv`,
+      });
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
     })
-    .catch(e=>alert('Ошибка: '+e.message))
+    .catch(e=>alert('Error: '+e.message))
     .finally(()=>{ btn.innerHTML=orig; btn.disabled=false; });
-}
-
-function buildCSV(rows) {
-  const cols = ['transaction_id','client_id','bank','sender_account','receiver_account',
-    'amount_kzt','category','city','device_type','transaction_date',
-    'status','is_fraud','fraud_reason','description'];
-  const esc = v => { const s=String(v??'').replace(/"/g,'""'); return s.includes(',')||s.includes('"')||s.includes('\n')?`"${s}"`:s; };
-  return '\uFEFF' + [cols.join(','), ...rows.map(r=>cols.map(c=>esc(r[c])).join(','))].join('\n');
-}
-
-function buildFilename(params) {
-  const p=['transactions'];
-  if (params.get('fraud_only')==='true') p.push('fraud');
-  if (params.get('bank'))      p.push(params.get('bank').replace(/\s+/g,'_'));
-  if (params.get('date_from')) p.push(params.get('date_from'));
-  if (params.get('date_to'))   p.push('to_'+params.get('date_to'));
-  p.push(new Date().toISOString().slice(0,10));
-  return p.join('_')+'.csv';
-}
-
-function triggerDownload(content, filename) {
-  const a = Object.assign(document.createElement('a'),{
-    href: URL.createObjectURL(new Blob([content],{type:'text/csv;charset=utf-8;'})),
-    download: filename,
-  });
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
 }
 
 // ── Pagination ────────────────────────────────────────────────
 function renderPagination(id, page, pages, total, fn) {
   const c = document.getElementById(id); if (!c) return;
   if (pages<=1){ c.innerHTML=''; return; }
-  let h=`<span class="pagination-info">Всего: ${fmtNum(total)}</span>`;
+  let h=`<span class="pagination-info">Total: ${fmtNum(total)}</span>`;
   h+=`<button ${page<=1?'disabled':''} onclick="${fn.name}(${page-1})">←</button>`;
   const s=Math.max(1,page-2), e=Math.min(pages,page+2);
   if(s>1){h+=`<button onclick="${fn.name}(1)">1</button>`;if(s>2)h+=`<span style="color:var(--text3);padding:0 4px">…</span>`;}
@@ -392,161 +357,342 @@ function renderPagination(id, page, pages, total, fn) {
 
 // ── Dashboard ─────────────────────────────────────────────────
 async function loadDashboard() {
-  await Promise.all([loadKPIs(),loadByDate(),loadByBank(),loadByDevice(),
-    loadByHour(),loadByCategory(),loadFraudReasons(),loadByCity()]);
+  await Promise.all([
+    loadKPIs(), loadByDate(), loadByLocation(), loadByTxType(),
+    loadByCategory(), loadByDevice(), loadByCardType(),
+    loadByAuth(), loadByHour(), loadRiskDist(),
+  ]);
 }
 
 async function loadKPIs() {
   try {
-    const d=await fetch(`${API}/api/dashboard/stats`).then(r=>r.json());
-    document.getElementById('kpi-total').textContent        = fmtNum(d.total_transactions);
-    document.getElementById('kpi-fraud').textContent        = fmtNum(d.fraud_transactions);
-    document.getElementById('kpi-rate').textContent         = d.fraud_rate+'%';
-    document.getElementById('kpi-clients').textContent      = fmtNum(d.unique_clients);
-    document.getElementById('kpi-amount').textContent       = fmtAmount(d.total_amount_kzt);
-    document.getElementById('kpi-fraud-amount').textContent = fmtAmount(d.fraud_amount_kzt);
-    document.getElementById('fraud-badge').textContent      = fmtNum(d.fraud_transactions);
+    const d = await fetch(`${API}/api/dashboard/stats`).then(r=>r.json());
+    document.getElementById('kpi-total').textContent       = fmtNum(d.total_transactions);
+    document.getElementById('kpi-fraud').textContent       = fmtNum(d.fraud_transactions);
+    document.getElementById('kpi-rate').textContent        = d.fraud_rate+'%';
+    document.getElementById('kpi-clients').textContent     = fmtNum(d.unique_users);
+    document.getElementById('kpi-amount').textContent      = fmtAmt(d.total_amount);
+    document.getElementById('kpi-fraud-amount').textContent= fmtAmt(d.fraud_amount);
+    document.getElementById('kpi-risk').textContent        = Number(d.avg_risk_score||0).toFixed(4);
+    document.getElementById('kpi-risk-fraud').textContent  = Number(d.avg_risk_score_fraud||0).toFixed(4);
+    document.getElementById('fraud-badge').textContent     = fmtNum(d.fraud_transactions);
   } catch {}
 }
 
 async function loadByDate() {
-  const days=document.getElementById('days-select')?.value||90;
+  const days = document.getElementById('days-select')?.value||90;
   try {
-    const data=await fetch(`${API}/api/dashboard/by_date?days=${days}`).then(r=>r.json());
+    const data = await fetch(`${API}/api/dashboard/by_date?days=${days}`).then(r=>r.json());
     renderChart('chart-by-date','line',data.map(d=>d.date),[
-      {label:'Всего',data:data.map(d=>d.total),borderColor:'#4f8ef7',backgroundColor:'#4f8ef715',tension:0.4,fill:true},
-      {label:'Фрод', data:data.map(d=>d.fraud),borderColor:'#ff3d57',backgroundColor:'#ff3d5715',tension:0.4,fill:true},
+      {label:'Total',data:data.map(d=>d.total),borderColor:'#4f8ef7',backgroundColor:'#4f8ef715',tension:0.4,fill:true},
+      {label:'Fraud',data:data.map(d=>d.fraud),borderColor:'#ff3d57',backgroundColor:'#ff3d5715',tension:0.4,fill:true},
     ]);
   } catch {}
 }
 
-async function loadByBank() {
+async function loadByLocation() {
   try {
-    const data=await fetch(`${API}/api/dashboard/by_bank`).then(r=>r.json());
-    const labels=data.map(d=>d.bank);
-    const totals=data.map(d=>d.total);
-    const frauds=data.map(d=>d.fraud);
-    const pcts  =data.map(d=>d.total>0?+((d.fraud/d.total)*100).toFixed(1):0);
-    renderChart('chart-by-bank','bar',labels,[
-      {label:'Всего',        data:totals, backgroundColor:'#4f8ef777', yAxisID:'y'},
-      {label:'Фрод',         data:frauds, backgroundColor:'#ff3d5777', yAxisID:'y'},
-      {label:'Фрод %',       data:pcts,   backgroundColor:'#ffc93c99', yAxisID:'y2',
-        type:'line', borderColor:'#ffc93c', borderWidth:2, pointRadius:3, fill:false},
+    const data = await fetch(`${API}/api/dashboard/by_location`).then(r=>r.json());
+    const pcts = data.map(d=>d.total>0?+((d.fraud/d.total)*100).toFixed(1):0);
+    renderChart('chart-by-location','bar',data.map(d=>d.location),[
+      {label:'Total',data:data.map(d=>d.total),backgroundColor:'#4f8ef777',yAxisID:'y'},
+      {label:'Fraud',data:data.map(d=>d.fraud),backgroundColor:'#ff3d5777',yAxisID:'y'},
+      {label:'Fraud %',data:pcts,backgroundColor:'#ffc93c99',yAxisID:'y2',
+        type:'line',borderColor:'#ffc93c',borderWidth:2,pointRadius:3,fill:false},
     ],{indexAxis:'y', dualAxis:true});
   } catch {}
 }
 
-async function loadByDevice() {
+async function loadByTxType() {
   try {
-    const data=await fetch(`${API}/api/dashboard/by_device`).then(r=>r.json());
-    const total=data.reduce((s,d)=>s+d.total,0);
-    const labels=data.map(d=>`${d.device_type} (${total>0?((d.total/total)*100).toFixed(1):0}%)`);
-    renderChart('chart-by-device','doughnut',labels,
+    const data = await fetch(`${API}/api/dashboard/by_transaction_type`).then(r=>r.json());
+    const total = data.reduce((s,d)=>s+d.total,0);
+    const labels = data.map(d=>`${d.transaction_type} (${total>0?((d.total/total)*100).toFixed(1):0}%)`);
+    renderChart('chart-by-tx-type','doughnut',labels,
       [{data:data.map(d=>d.total),backgroundColor:PALETTE}],{showPct:true});
-  } catch {}
-}
-
-async function loadByHour() {
-  try {
-    const data=await fetch(`${API}/api/dashboard/by_hour`).then(r=>r.json());
-    const labels=Array.from({length:24},(_,i)=>`${i}:00`);
-    const tots=new Array(24).fill(0), frds=new Array(24).fill(0);
-    data.forEach(d=>{ tots[d.hour]=d.total; frds[d.hour]=d.fraud; });
-    renderChart('chart-by-hour','bar',labels,[
-      {label:'Всего',data:tots,backgroundColor:'#4f8ef744'},
-      {label:'Фрод', data:frds,backgroundColor:'#ff3d5766'},
-    ]);
   } catch {}
 }
 
 async function loadByCategory() {
   try {
-    const data=await fetch(`${API}/api/dashboard/by_category`).then(r=>r.json());
-    const total=data.reduce((s,d)=>s+d.total,0);
-    const labels=data.map(d=>`${d.category} (${total>0?((d.total/total)*100).toFixed(1):0}%)`);
-    renderChart('chart-by-category','pie',labels,
+    const data = await fetch(`${API}/api/dashboard/by_merchant_category`).then(r=>r.json());
+    const pcts = data.map(d=>d.total>0?+((d.fraud/d.total)*100).toFixed(1):0);
+    renderChart('chart-by-category','bar',data.map(d=>d.merchant_category),[
+      {label:'Total',data:data.map(d=>d.total),backgroundColor:'#4f8ef777',yAxisID:'y'},
+      {label:'Fraud',data:data.map(d=>d.fraud),backgroundColor:'#ff3d5777',yAxisID:'y'},
+      {label:'Fraud %',data:pcts,backgroundColor:'#ffc93c99',yAxisID:'y2',
+        type:'line',borderColor:'#ffc93c',borderWidth:2,pointRadius:3,fill:false},
+    ],{dualAxis:true});
+  } catch {}
+}
+
+async function loadByDevice() {
+  try {
+    const data = await fetch(`${API}/api/dashboard/by_device`).then(r=>r.json());
+    const total = data.reduce((s,d)=>s+d.total,0);
+    const labels = data.map(d=>`${d.device_type} (${total>0?((d.total/total)*100).toFixed(1):0}%)`);
+    renderChart('chart-by-device','doughnut',labels,
       [{data:data.map(d=>d.total),backgroundColor:PALETTE}],{showPct:true});
   } catch {}
 }
 
-async function loadFraudReasons() {
+async function loadByCardType() {
   try {
-    const data=await fetch(`${API}/api/dashboard/fraud_reasons`).then(r=>r.json());
-    const total=data.reduce((s,d)=>s+d.count,0);
-    const labels=data.map(d=>`${d.reason} (${total>0?((d.count/total)*100).toFixed(1):0}%)`);
-    renderChart('chart-fraud-reasons','doughnut',labels,
-      [{data:data.map(d=>d.count),backgroundColor:PALETTE_RED}],{showPct:true});
+    const data = await fetch(`${API}/api/dashboard/by_card_type`).then(r=>r.json());
+    const pcts = data.map(d=>d.total>0?+((d.fraud/d.total)*100).toFixed(1):0);
+    renderChart('chart-by-card','bar',data.map(d=>d.card_type),[
+      {label:'Total',data:data.map(d=>d.total),backgroundColor:'#4f8ef777'},
+      {label:'Fraud',data:data.map(d=>d.fraud),backgroundColor:'#ff3d5777'},
+    ]);
   } catch {}
 }
 
-async function loadByCity() {
+async function loadByAuth() {
   try {
-    const data=await fetch(`${API}/api/dashboard/by_city`).then(r=>r.json());
-    const labels=data.map(d=>d.city);
-    const totals=data.map(d=>d.total);
-    const frauds=data.map(d=>d.fraud);
-    const pcts  =data.map(d=>d.total>0?+((d.fraud/d.total)*100).toFixed(1):0);
-    renderChart('chart-by-city','bar',labels,[
-      {label:'Всего',  data:totals,backgroundColor:'#00ff8755',yAxisID:'y'},
-      {label:'Фрод',   data:frauds,backgroundColor:'#ff3d5766',yAxisID:'y'},
-      {label:'Фрод %', data:pcts,  backgroundColor:'#ffc93c99',yAxisID:'y2',
-        type:'line',borderColor:'#ffc93c',borderWidth:2,pointRadius:3,fill:false},
-    ],{indexAxis:'y', dualAxis:true});
+    const data = await fetch(`${API}/api/dashboard/by_auth_method`).then(r=>r.json());
+    const total = data.reduce((s,d)=>s+d.total,0);
+    const labels = data.map(d=>`${d.authentication_method}`);
+    const pcts = data.map(d=>d.total>0?+((d.fraud/d.total)*100).toFixed(1):0);
+    renderChart('chart-by-auth','bar',labels,[
+      {label:'Total',data:data.map(d=>d.total),backgroundColor:'#4f8ef777'},
+      {label:'Fraud %',data:pcts,backgroundColor:'#ff3d5777',
+        type:'line',borderColor:'#ff3d57',borderWidth:2,pointRadius:4,fill:false,yAxisID:'y2'},
+    ],{dualAxis:true});
+  } catch {}
+}
+
+async function loadByHour() {
+  try {
+    const data = await fetch(`${API}/api/dashboard/by_hour`).then(r=>r.json());
+    const labels = Array.from({length:24},(_,i)=>`${i}:00`);
+    const tots = new Array(24).fill(0), frds = new Array(24).fill(0);
+    data.forEach(d=>{ tots[d.hour]=d.total; frds[d.hour]=d.fraud; });
+    renderChart('chart-by-hour','bar',labels,[
+      {label:'Total',data:tots,backgroundColor:'#4f8ef744'},
+      {label:'Fraud',data:frds,backgroundColor:'#ff3d5766'},
+    ]);
+  } catch {}
+}
+
+async function loadRiskDist() {
+  try {
+    const data = await fetch(`${API}/api/dashboard/risk_distribution`).then(r=>r.json());
+    renderChart('chart-risk-dist','bar',data.map(d=>d.bucket),[
+      {label:'Total',data:data.map(d=>d.count),backgroundColor:'#4f8ef766'},
+      {label:'Fraud',data:data.map(d=>d.fraud),backgroundColor:'#ff3d5766'},
+    ]);
   } catch {}
 }
 
 // ── EDA ───────────────────────────────────────────────────────
 async function loadEDA() {
   try {
-    const [summary,dist]=await Promise.all([
+    const [summary, dist] = await Promise.all([
       fetch(`${API}/api/eda/summary`).then(r=>r.json()),
       fetch(`${API}/api/eda/amount_distribution`).then(r=>r.json()),
     ]);
-    const s=summary.amount_stats;
+    const s = summary.amount_stats;
     document.getElementById('eda-amount-stats').innerHTML=[
-      ['MIN',fmtNum(s.min)],['MAX',fmtNum(s.max)],['СРЕДНЕЕ',fmtNum(s.mean)],
-      ['P25',fmtNum(s.p25)],['МЕДИАНА',fmtNum(s.p50)],['P75',fmtNum(s.p75)],
-      ['P95',fmtNum(s.p95)],['P99',fmtNum(s.p99)],['КОЛ-ВО',fmtNum(s.count)],
+      ['MIN',fmtAmt(s.min)],['MAX',fmtAmt(s.max)],['MEAN',fmtAmt(s.mean)],
+      ['P25',fmtAmt(s.p25)],['MEDIAN',fmtAmt(s.p50)],['P75',fmtAmt(s.p75)],
+      ['P95',fmtAmt(s.p95)],['P99',fmtAmt(s.p99)],['COUNT',fmtNum(s.count)],
     ].map(([k,v])=>`<div class="stat-cell"><div class="stat-key">${k}</div><div class="stat-val">${v}</div></div>`).join('');
 
-    // Гистограмма сумм + % от общего
-    const distTotal=dist.reduce((s,d)=>s+d.count,0);
-    const distLabels=dist.map(d=>`${d.bucket} (${distTotal>0?((d.count/distTotal)*100).toFixed(1):0}%)`);
-    renderChart('chart-amount-dist','bar',distLabels,[
-      {label:'Всего',data:dist.map(d=>d.count),backgroundColor:'#4f8ef766'},
-      {label:'Фрод', data:dist.map(d=>d.fraud),backgroundColor:'#ff3d5766'},
+    renderChart('chart-amount-dist','bar',dist.map(d=>d.bucket),[
+      {label:'Total',data:dist.map(d=>d.count),backgroundColor:'#4f8ef766'},
+      {label:'Fraud',data:dist.map(d=>d.fraud),backgroundColor:'#ff3d5766'},
     ]);
 
-    // Уровень фрода по банкам — только % (это уже процент)
-    const bd=summary.bank_fraud_rates;
-    renderChart('chart-bank-fraud-rate','bar',bd.map(d=>d.bank),[{
-      label:'Уровень фрода %',
-      data:bd.map(d=>d.fraud_rate),
-      backgroundColor:bd.map(d=>d.fraud_rate>10?'#ff3d5788':'#4f8ef788'),
+    const ld = summary.location_fraud_rates;
+    renderChart('chart-location-fraud-rate','bar',ld.map(d=>d.location),[{
+      label:'Fraud Rate %',
+      data:ld.map(d=>d.fraud_rate),
+      backgroundColor:ld.map(d=>d.fraud_rate>35?'#ff3d5788':'#4f8ef788'),
     }],{indexAxis:'y'});
 
-    const tc=summary.top_clients;
-    document.getElementById('top-clients-table').innerHTML=`
+    const ad = summary.auth_fraud_rates;
+    renderChart('chart-auth-fraud-rate','bar',ad.map(d=>d.authentication_method),[{
+      label:'Fraud Rate %',
+      data:ad.map(d=>d.fraud_rate),
+      backgroundColor:ad.map(d=>d.fraud_rate>35?'#ff3d5788':'#00ff8788'),
+    }]);
+
+    const tc = summary.top_users;
+    document.getElementById('top-users-table').innerHTML=`
       <table class="mini-table">
-        <thead><tr><th>#</th><th>ИИН</th><th>Транзакций</th><th>Фрод</th><th>Оборот (₸)</th></tr></thead>
-        <tbody>${tc.map((c,i)=>`
+        <thead><tr><th>#</th><th>User ID</th><th>Transactions</th><th>Fraud</th><th>Total Volume</th><th>Avg Risk</th></tr></thead>
+        <tbody>${tc.map((u,i)=>`
           <tr>
             <td style="color:var(--text3)">${i+1}</td>
-            <td><code>${c.client_id}</code></td>
-            <td>${fmtNum(c.tx_count)}</td>
-            <td>${c.fraud_count>0?`<span class="badge badge-red">${fmtNum(c.fraud_count)}</span>`:'<span class="badge badge-green">0</span>'}</td>
-            <td>${fmtAmount(c.total_amount)}</td>
+            <td><code>${u.user_id}</code></td>
+            <td>${fmtNum(u.tx_count)}</td>
+            <td>${u.fraud_count>0?`<span class="badge badge-red">${fmtNum(u.fraud_count)}</span>`:'<span class="badge badge-green">0</span>'}</td>
+            <td>${fmtAmt(u.total_amount)}</td>
+            <td>${Number(u.avg_risk||0).toFixed(4)}</td>
           </tr>`).join('')}
         </tbody>
       </table>`;
-  } catch(e){ console.error('EDA:',e); }
+  } catch(e) { console.error('EDA:', e); }
+}
+
+// ── ML ────────────────────────────────────────────────────────
+async function loadMlPage() {
+  await loadMlInfo();
+  await loadMlHistory();
+}
+
+async function loadMlInfo() {
+  try {
+    const info = await fetch(`${API}/api/ml/info`).then(r=>r.json());
+    const el = document.getElementById('ml-model-info');
+    if (info.status === 'no_model') {
+      el.innerHTML=`<div class="empty-state"><p>No trained model yet.<br>Upload data and click <b>Retrain Model</b>.</p></div>`;
+      return;
+    }
+    el.innerHTML=`
+      <div class="ml-metrics">
+        <div class="ml-metric"><div class="ml-metric-label">Version</div><div class="ml-metric-val">${info.version||'—'}</div></div>
+        <div class="ml-metric"><div class="ml-metric-label">Algorithm</div><div class="ml-metric-val">${info.algorithm||'—'}</div></div>
+        <div class="ml-metric"><div class="ml-metric-label">ROC-AUC</div><div class="ml-metric-val green">${info.roc_auc||'—'}</div></div>
+        <div class="ml-metric"><div class="ml-metric-label">F1 Score</div><div class="ml-metric-val">${info.f1||'—'}</div></div>
+        <div class="ml-metric"><div class="ml-metric-label">Precision</div><div class="ml-metric-val">${info.precision||'—'}</div></div>
+        <div class="ml-metric"><div class="ml-metric-label">Recall</div><div class="ml-metric-val">${info.recall||'—'}</div></div>
+        <div class="ml-metric"><div class="ml-metric-label">Train size</div><div class="ml-metric-val">${fmtNum(info.n_train)}</div></div>
+        <div class="ml-metric"><div class="ml-metric-label">Trained at</div><div class="ml-metric-val" style="font-size:11px">${fmtDate(info.trained_at)}</div></div>
+      </div>`;
+  } catch(e) {
+    document.getElementById('ml-model-info').innerHTML=`<div style="color:var(--red)">Failed to load model info</div>`;
+  }
+}
+
+let _retrainPoll = null;
+async function triggerRetrain() {
+  const btn = document.getElementById('btn-retrain');
+  const statusEl = document.getElementById('ml-training-status');
+  btn.disabled = true; btn.innerHTML='⏳ Starting…';
+  statusEl.style.display='block';
+  statusEl.className='training-status running';
+  statusEl.innerHTML='🚀 Training started…';
+
+  try {
+    await fetch(`${API}/api/ml/retrain`,{method:'POST'});
+    _retrainPoll = setInterval(async () => {
+      const s = await fetch(`${API}/api/ml/status`).then(r=>r.json());
+      if (s.status === 'running') {
+        statusEl.innerHTML=`⚙️ Training in progress…`;
+      } else if (s.status === 'done') {
+        clearInterval(_retrainPoll);
+        statusEl.className='training-status done';
+        const r = s.result;
+        statusEl.innerHTML=`✅ Training complete — ROC-AUC: <b>${r.roc_auc}</b> | F1: <b>${r.f1}</b>`;
+        btn.disabled=false; btn.innerHTML=`<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg> Retrain Model`;
+        await loadMlInfo();
+        await loadMlHistory();
+      } else if (s.status === 'error') {
+        clearInterval(_retrainPoll);
+        statusEl.className='training-status error';
+        statusEl.innerHTML=`❌ Error: ${s.result?.error||'Unknown'}`;
+        btn.disabled=false;
+      }
+    }, 2000);
+  } catch(e) {
+    statusEl.className='training-status error';
+    statusEl.innerHTML=`❌ ${e.message}`;
+    btn.disabled=false;
+  }
+}
+
+async function runPredict() {
+  const el = document.getElementById('predict-result');
+  el.style.display='none';
+  const payload = {
+    transaction_amount:           parseFloat(document.getElementById('p-amount').value)||0,
+    transaction_type:             document.getElementById('p-tx-type').value,
+    account_balance:              parseFloat(document.getElementById('p-balance').value)||0,
+    device_type:                  document.getElementById('p-device').value,
+    location:                     document.getElementById('p-location').value,
+    merchant_category:            document.getElementById('p-category').value,
+    card_type:                    document.getElementById('p-card').value,
+    authentication_method:        document.getElementById('p-auth').value,
+    risk_score:                   0,
+    avg_transaction_amount_7d:    parseFloat(document.getElementById('p-avg7').value)||0,
+    daily_transaction_count:      parseInt(document.getElementById('p-daily-cnt').value)||0,
+    failed_transaction_count_7d:  parseInt(document.getElementById('p-failed').value)||0,
+    card_age:                     parseInt(document.getElementById('p-card-age').value)||0,
+    transaction_distance:         parseFloat(document.getElementById('p-distance').value)||0,
+    ip_address_flag:              parseInt(document.getElementById('p-ip').value)||0,
+    previous_fraudulent_activity: parseInt(document.getElementById('p-prev-fraud').value)||0,
+    is_weekend:                   parseInt(document.getElementById('p-weekend').value)||0,
+    timestamp:                    new Date().toISOString().slice(0,19).replace('T',' '),
+  };
+  try {
+    const res = await fetch(`${API}/api/ml/predict`,{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(payload),
+    }).then(r=>r.json());
+
+    const pct = Math.round((res.fraud_probability||0)*100);
+    const cls = res.risk_level==='HIGH'?'badge-red':res.risk_level==='MEDIUM'?'badge-yellow':'badge-green';
+    const barColor = res.risk_level==='HIGH'?'#ff3d57':res.risk_level==='MEDIUM'?'#ffc93c':'#00ff87';
+
+    el.style.display='block';
+    el.innerHTML=`
+      <div class="predict-result-card ${res.fraud_predicted?'result-fraud':'result-ok'}">
+        <div class="result-verdict">
+          ${res.fraud_predicted
+            ? '<span style="font-size:32px">🚨</span><div style="font-size:18px;font-weight:700;color:var(--red)">FRAUD DETECTED</div>'
+            : '<span style="font-size:32px">✅</span><div style="font-size:18px;font-weight:700;color:var(--green)">LEGITIMATE</div>'}
+        </div>
+        <div style="margin:16px 0">
+          <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+            <span style="color:var(--text2);font-size:12px">Fraud Probability</span>
+            <span style="font-weight:700">${pct}%</span>
+          </div>
+          <div style="height:8px;background:var(--bg3);border-radius:4px;overflow:hidden">
+            <div style="height:100%;width:${pct}%;background:${barColor};border-radius:4px;transition:width .5s"></div>
+          </div>
+        </div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          <span>Risk Level: <span class="badge ${cls}">${res.risk_level}</span></span>
+          <span style="color:var(--text3);font-size:11px">Model v${res.model_version}</span>
+        </div>
+      </div>`;
+  } catch(e) {
+    el.style.display='block';
+    el.innerHTML=`<div style="color:var(--red);padding:16px">❌ ${e.message === 'Failed to fetch' ? 'API not reachable' : e.message}</div>`;
+  }
+}
+
+async function loadMlHistory() {
+  try {
+    const rows = await fetch(`${API}/api/ml/history`).then(r=>r.json());
+    const el = document.getElementById('ml-history-table');
+    if (!rows.length) { el.innerHTML=`<div class="empty-state"><p>No models trained yet</p></div>`; return; }
+    el.innerHTML=`
+      <table class="mini-table">
+        <thead><tr><th>Version</th><th>Algorithm</th><th>ROC-AUC</th><th>F1</th><th>Precision</th><th>Recall</th><th>Train Size</th><th>Trained At</th><th>Active</th></tr></thead>
+        <tbody>${rows.map(r=>`
+          <tr>
+            <td><code style="font-size:11px">${r.version}</code></td>
+            <td>${r.algorithm||'—'}</td>
+            <td><span style="color:var(--green);font-weight:600">${r.roc_auc||'—'}</span></td>
+            <td>${r.f1_score||'—'}</td>
+            <td>${r.precision_score||'—'}</td>
+            <td>${r.recall_score||'—'}</td>
+            <td>${fmtNum(r.n_train)}</td>
+            <td style="color:var(--text3);font-size:11px">${fmtDate(r.trained_at)}</td>
+            <td>${r.is_active?'<span class="badge badge-green">active</span>':'<span class="badge badge-gray">—</span>'}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+  } catch {}
 }
 
 // ── Charts ────────────────────────────────────────────────────
 const PALETTE=['#4f8ef7','#00ff87','#ffc93c','#ff6b9d','#a78bfa','#34d399','#f97316','#60a5fa','#e879f9','#22d3ee'];
-const PALETTE_RED=['#ff3d57','#ff6b7a','#ff9ea8','#ffc4cb','#ff3d57cc'];
 
-const CHART_DEFAULTS={
+const CHART_DEFAULTS = {
   responsive:true,
   plugins:{
     legend:{labels:{color:'#8899aa',font:{family:'JetBrains Mono',size:11},boxWidth:12}},
@@ -559,7 +705,7 @@ const CHART_DEFAULTS={
           const ds=ctx.chart.data.datasets[ctx.datasetIndex];
           const val=ctx.parsed.y??ctx.parsed;
           if (ds.label?.includes('%')) return ` ${ds.label}: ${val}%`;
-          return ` ${ds.label||''}: ${Number(val).toLocaleString('ru-RU')}`;
+          return ` ${ds.label||''}: ${Number(val).toLocaleString('en-US')}`;
         }
       }
     }
@@ -571,39 +717,32 @@ const CHART_DEFAULTS={
 };
 
 function renderChart(id, type, labels, datasets, extra={}) {
-  const ctx=document.getElementById(id); if(!ctx) return;
-  if(charts[id]) charts[id].destroy();
-
-  const opts=JSON.parse(JSON.stringify(CHART_DEFAULTS));
-
-  if(type==='doughnut'||type==='pie'){
+  const ctx = document.getElementById(id); if (!ctx) return;
+  if (charts[id]) charts[id].destroy();
+  const opts = JSON.parse(JSON.stringify(CHART_DEFAULTS));
+  if (type==='doughnut'||type==='pie') {
     delete opts.scales;
-    // Показать % в tooltip для pie/doughnut
     opts.plugins.tooltip.callbacks.label = ctx => {
       const total=ctx.chart.data.datasets[0].data.reduce((a,b)=>a+b,0);
       const pct=total>0?((ctx.parsed/total)*100).toFixed(1):0;
-      return ` ${ctx.label?.split(' (')[0]||''}: ${Number(ctx.parsed).toLocaleString('ru-RU')} (${pct}%)`;
+      return ` ${ctx.label?.split(' (')[0]||''}: ${Number(ctx.parsed).toLocaleString('en-US')} (${pct}%)`;
     };
   }
-
-  if(extra.indexAxis==='y') opts.indexAxis='y';
-
-  // Двойная ось Y для графиков с процентами
-  if(extra.dualAxis){
+  if (extra.indexAxis==='y') opts.indexAxis='y';
+  if (extra.dualAxis) {
     opts.scales.y2={
       type:'linear', position:'right',
       ticks:{color:'#ffc93c',font:{family:'JetBrains Mono',size:10},callback:v=>v+'%'},
       grid:{drawOnChartArea:false},
     };
   }
-
   charts[id]=new Chart(ctx,{type,data:{labels,datasets},options:opts});
 }
 
 // ── Init ──────────────────────────────────────────────────────
 async function init() {
   await checkApiStatus();
-  await loadBanks();
+  await loadFilterOptions();
   loadEtlLogs();
 }
 init();
